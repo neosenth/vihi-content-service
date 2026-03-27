@@ -59,11 +59,11 @@ RUN chown -R vihi:vihi /app
 USER vihi
 
 # Expose port
-EXPOSE 8006
+EXPOSE 8016
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8007/health || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8016/health || exit 1
 
 # Run the application
 CMD ["./server"]
