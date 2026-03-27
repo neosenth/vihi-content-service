@@ -55,6 +55,11 @@ func (i *authInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc
 
 func (i *authInterceptor) authenticate(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
 	if i.cfg.Service.PublicEndpoints[procedure] {
+		userID := header.Get(HeaderUserID)
+		authenticated := header.Get(HeaderAuthenticated)
+		if userID != "" && authenticated == "true" {
+			return context.WithValue(ctx, userIDKey, userID), nil
+		}
 		return ctx, nil
 	}
 

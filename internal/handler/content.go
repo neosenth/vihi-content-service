@@ -6,12 +6,12 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
-	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/service"
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
+	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
 )
 
 const (
@@ -30,15 +30,70 @@ func NewHandler(svc *service.ContentService) *Handler {
 var _ contentv1connect.ContentServiceHandler = (*Handler)(nil)
 var _ contentv1connect.InternalContentServiceHandler = (*Handler)(nil)
 
+func toContentMutationError(err error) error {
+	var policyErr *service.PolicyError
+	if errors.As(err, &policyErr) {
+		if policyErr.ReasonCode == "not_owner" {
+			return connect.NewError(connect.CodePermissionDenied, err)
+		}
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+	return connect.NewError(connect.CodeInternal, err)
+}
+
 func (h *Handler) GetContent(ctx context.Context, req *connect.Request[contentv1.GetContentRequest]) (*connect.Response[contentv1.GetContentResponse], error) {
 	item, err := h.svc.GetContent(ctx, req.Msg.GetContentId())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, err)
 	}
-	if item.State != "live" {
+	requestingUserID := middleware.MustGetUserID(ctx)
+	if blocked, blockErr := h.svc.IsBlocked(ctx, requestingUserID, item.CreatorID); blockErr != nil {
+		return nil, connect.NewError(connect.CodeInternal, blockErr)
+	} else if blocked {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("content not found"))
 	}
+	if item.State != "live" || item.Visibility != "public" {
+		if requestingUserID == "" || requestingUserID != item.CreatorID {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("content not found"))
+		}
+	}
 	return connect.NewResponse(&contentv1.GetContentResponse{Content: modelToProto(item)}), nil
+}
+
+func (h *Handler) CreateContentDraft(ctx context.Context, req *connect.Request[contentv1.CreateContentDraftRequest]) (*connect.Response[contentv1.CreateContentDraftResponse], error) {
+	creatorID := middleware.MustGetUserID(ctx)
+	if creatorID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	item, err := h.svc.CreateContentDraft(ctx, creatorID, req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&contentv1.CreateContentDraftResponse{Content: modelToProto(item)}), nil
+}
+
+func (h *Handler) UpdateContent(ctx context.Context, req *connect.Request[contentv1.UpdateContentRequest]) (*connect.Response[contentv1.UpdateContentResponse], error) {
+	creatorID := middleware.MustGetUserID(ctx)
+	if creatorID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	item, err := h.svc.UpdateContent(ctx, creatorID, req.Msg)
+	if err != nil {
+		return nil, toContentMutationError(err)
+	}
+	return connect.NewResponse(&contentv1.UpdateContentResponse{Content: modelToProto(item)}), nil
+}
+
+func (h *Handler) PublishContent(ctx context.Context, req *connect.Request[contentv1.PublishContentRequest]) (*connect.Response[contentv1.PublishContentResponse], error) {
+	creatorID := middleware.MustGetUserID(ctx)
+	if creatorID == "" {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	item, err := h.svc.PublishContent(ctx, req.Msg.GetContentId(), creatorID)
+	if err != nil {
+		return nil, toContentMutationError(err)
+	}
+	return connect.NewResponse(&contentv1.PublishContentResponse{Content: modelToProto(item)}), nil
 }
 
 func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[contentv1.ListCreatorContentRequest]) (*connect.Response[contentv1.ListCreatorContentResponse], error) {
@@ -53,7 +108,8 @@ func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[c
 			contentType = "video_post"
 		}
 	}
-	items, total, err := h.svc.ListCreatorContent(ctx, req.Msg.GetCreatorId(), contentType, page, pageSize)
+	requestingUserID := middleware.MustGetUserID(ctx)
+	items, total, err := h.svc.ListCreatorContent(ctx, req.Msg.GetCreatorId(), requestingUserID, contentType, page, pageSize)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -62,12 +118,8 @@ func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[c
 		respItems = append(respItems, modelToProto(item))
 	}
 	return connect.NewResponse(&contentv1.ListCreatorContentResponse{
-		Items: respItems,
-		Pagination: &commonv1.PaginationResponse{
-			Page:       int32(page),
-			PageSize:   int32(pageSize),
-			TotalItems: total,
-		},
+		Items:      respItems,
+		Pagination: paginationResponse(page, pageSize, total),
 	}), nil
 }
 
@@ -78,17 +130,17 @@ func (h *Handler) ArchiveContent(ctx context.Context, req *connect.Request[conte
 	}
 	item, err := h.svc.ArchiveContent(ctx, req.Msg.GetContentId(), actorID)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
+		return nil, toContentMutationError(err)
 	}
 	return connect.NewResponse(&contentv1.ArchiveContentResponse{Content: modelToProto(item)}), nil
 }
 
-func (h *Handler) UpsertMediaBackedContent(ctx context.Context, req *connect.Request[contentv1.UpsertMediaBackedContentRequest]) (*connect.Response[contentv1.UpsertMediaBackedContentResponse], error) {
-	item, err := h.svc.UpsertMediaBackedContent(ctx, req.Msg)
+func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[contentv1.UpsertHeroMediaRequest]) (*connect.Response[contentv1.UpsertHeroMediaResponse], error) {
+	item, err := h.svc.UpsertHeroMedia(ctx, req.Msg)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&contentv1.UpsertMediaBackedContentResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: modelToProto(item)}), nil
 }
 
 func (h *Handler) AttachJobExtension(ctx context.Context, req *connect.Request[contentv1.AttachJobExtensionRequest]) (*connect.Response[contentv1.AttachJobExtensionResponse], error) {
@@ -123,6 +175,102 @@ func (h *Handler) BatchGetContentsByHeroMediaAssetIds(ctx context.Context, req *
 	return connect.NewResponse(&contentv1.BatchGetContentsByHeroMediaAssetIdsResponse{Items: out}), nil
 }
 
+func (h *Handler) ListCreatorContentInternal(ctx context.Context, req *connect.Request[contentv1.ListCreatorContentInternalRequest]) (*connect.Response[contentv1.ListCreatorContentInternalResponse], error) {
+	page := int(req.Msg.GetPagination().GetPage())
+	pageSize := int(req.Msg.GetPagination().GetPageSize())
+	contentType := ""
+	if req.Msg.ContentTypeFilter != nil {
+		switch *req.Msg.ContentTypeFilter {
+		case contentv1.ContentType_CONTENT_TYPE_JOB_POST:
+			contentType = "job_post"
+		case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
+			contentType = "video_post"
+		}
+	}
+	requestingUserID := req.Msg.GetRequestingUserId()
+	items, total, err := h.svc.ListCreatorContent(ctx, req.Msg.GetCreatorId(), requestingUserID, contentType, page, pageSize)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	respItems := make([]*contentv1.Content, 0, len(items))
+	for _, item := range items {
+		respItems = append(respItems, modelToProto(item))
+	}
+	return connect.NewResponse(&contentv1.ListCreatorContentInternalResponse{
+		Items:      respItems,
+		Pagination: paginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *Handler) SearchContents(ctx context.Context, req *connect.Request[contentv1.SearchContentsRequest]) (*connect.Response[contentv1.SearchContentsResponse], error) {
+	page := int(req.Msg.GetPagination().GetPage())
+	pageSize := int(req.Msg.GetPagination().GetPageSize())
+	items, total, err := h.svc.SearchContents(ctx, req.Msg.GetQuery(), page, pageSize)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	respItems := make([]*contentv1.Content, 0, len(items))
+	for _, item := range items {
+		respItems = append(respItems, modelToProto(item))
+	}
+	return connect.NewResponse(&contentv1.SearchContentsResponse{
+		Items:      respItems,
+		Pagination: paginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *Handler) GetContentsByHashtag(ctx context.Context, req *connect.Request[contentv1.GetContentsByHashtagRequest]) (*connect.Response[contentv1.GetContentsByHashtagResponse], error) {
+	page := int(req.Msg.GetPagination().GetPage())
+	pageSize := int(req.Msg.GetPagination().GetPageSize())
+	items, total, err := h.svc.GetContentsByHashtag(ctx, req.Msg.GetHashtag(), page, pageSize)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	respItems := make([]*contentv1.Content, 0, len(items))
+	for _, item := range items {
+		respItems = append(respItems, modelToProto(item))
+	}
+	return connect.NewResponse(&contentv1.GetContentsByHashtagResponse{
+		Items:      respItems,
+		Pagination: paginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *Handler) GetContentsByLocation(ctx context.Context, req *connect.Request[contentv1.GetContentsByLocationRequest]) (*connect.Response[contentv1.GetContentsByLocationResponse], error) {
+	page := int(req.Msg.GetPagination().GetPage())
+	pageSize := int(req.Msg.GetPagination().GetPageSize())
+	items, total, err := h.svc.GetContentsByLocation(ctx, req.Msg.GetLatitude(), req.Msg.GetLongitude(), req.Msg.GetRadiusKm(), page, pageSize)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	respItems := make([]*contentv1.Content, 0, len(items))
+	for _, item := range items {
+		respItems = append(respItems, modelToProto(item))
+	}
+	return connect.NewResponse(&contentv1.GetContentsByLocationResponse{
+		Items:      respItems,
+		Pagination: paginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *Handler) SearchHashtags(ctx context.Context, req *connect.Request[contentv1.SearchHashtagsRequest]) (*connect.Response[contentv1.SearchHashtagsResponse], error) {
+	items, err := h.svc.SearchHashtags(ctx, req.Msg.GetQuery(), int(req.Msg.GetLimit()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*contentv1.HashtagSummary, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, &contentv1.HashtagSummary{
+			Name:     item.Name,
+			UseCount: item.UseCount,
+		})
+	}
+	return connect.NewResponse(&contentv1.SearchHashtagsResponse{Hashtags: out}), nil
+}
+
 func (h *Handler) CanArchiveContent(ctx context.Context, req *connect.Request[contentv1.CanArchiveContentRequest]) (*connect.Response[contentv1.CanArchiveContentResponse], error) {
 	allowed, reasonCode, message, err := h.svc.CanArchiveContent(ctx, req.Msg.GetContentId(), req.Msg.GetActorId())
 	if err != nil {
@@ -140,20 +288,30 @@ func modelToProto(item *models.Content) *contentv1.Content {
 		return nil
 	}
 	resp := &contentv1.Content{
-		ContentId:  item.ContentID,
-		CreatorId:  item.CreatorID,
+		ContentId:   item.ContentID,
+		CreatorId:   item.CreatorID,
 		ContentType: protoContentType(item.ContentType),
-		State:      protoContentState(item.State),
-		Visibility: protoContentVisibility(item.Visibility),
+		State:       protoContentState(item.State),
+		Visibility:  protoContentVisibility(item.Visibility),
 		HeroMedia: &contentv1.HeroMedia{
-			MediaAssetId:    item.HeroMediaAssetID,
-			HlsUrl:          item.HLSURL,
-			ThumbnailUrl:    item.ThumbnailURL,
-			Caption:         item.Caption,
+			MediaAssetId:     item.HeroMediaAssetID,
+			HlsUrl:           item.HLSURL,
+			ThumbnailUrl:     item.ThumbnailURL,
 			ProcessingStatus: item.ProcessingStatus,
 		},
+		Caption:   item.Caption,
 		CreatedAt: item.CreatedAt.Unix(),
 		UpdatedAt: item.UpdatedAt.Unix(),
+	}
+	resp.Hashtags = append(resp.Hashtags, item.Hashtags...)
+	resp.Mentions = append(resp.Mentions, item.Mentions...)
+	if item.LocationLat != nil || item.LocationLng != nil || item.PlaceName != nil || item.PlaceID != nil {
+		resp.Location = &contentv1.ContentLocation{
+			Latitude:  derefFloat64(item.LocationLat),
+			Longitude: derefFloat64(item.LocationLng),
+			PlaceName: deref(item.PlaceName),
+			PlaceId:   deref(item.PlaceID),
+		}
 	}
 	if item.ArchivedAt != nil {
 		resp.ArchivedAt = item.ArchivedAt.Unix()
@@ -163,15 +321,15 @@ func modelToProto(item *models.Content) *contentv1.Content {
 	}
 	if item.JobID != nil {
 		job := &contentv1.JobExtensionSummary{
-			JobId:        *item.JobID,
-			Title:        deref(item.JobTitle),
-			Currency:     deref(item.Currency),
+			JobId:          *item.JobID,
+			Title:          deref(item.JobTitle),
+			Currency:       deref(item.Currency),
 			EstimatedPrice: derefInt64(item.EstimatedPrice),
 			AcceptedPrice:  derefInt64(item.AcceptedPrice),
-			JobStatus:    deref(item.JobStatus),
-			BidCount:     derefInt32(item.BidCount),
-			Urgency:      deref(item.Urgency),
-			LocationName: deref(item.LocationName),
+			JobStatus:      deref(item.JobStatus),
+			BidCount:       derefInt32(item.BidCount),
+			Urgency:        deref(item.Urgency),
+			LocationName:   deref(item.LocationName),
 		}
 		resp.Job = job
 	}
@@ -230,6 +388,21 @@ func derefInt32(value *int32) int32 {
 		return 0
 	}
 	return *value
+}
+
+func derefFloat64(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func paginationResponse(page, pageSize int, total int64) *commonv1.PaginationResponse {
+	return &commonv1.PaginationResponse{
+		Page:       int32(page),
+		PageSize:   int32(pageSize),
+		TotalItems: total,
+	}
 }
 
 func NewContentServiceHandler(handler *Handler, opts ...connect.HandlerOption) (string, http.Handler) {

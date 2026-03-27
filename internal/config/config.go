@@ -8,9 +8,10 @@ import (
 )
 
 type Config struct {
-	Service    ServiceConfig
-	Database   DatabaseConfig
-	JobService JobServiceConfig
+	Service     ServiceConfig
+	Database    DatabaseConfig
+	JobService  JobServiceConfig
+	UserService UserServiceConfig
 }
 
 type ServiceConfig struct {
@@ -39,6 +40,11 @@ type JobServiceConfig struct {
 	BaseURL string
 }
 
+type UserServiceConfig struct {
+	BaseURL string
+	Timeout time.Duration
+}
+
 func Load() (*Config, error) {
 	cfg := &Config{
 		Service: ServiceConfig{
@@ -51,10 +57,16 @@ func Load() (*Config, error) {
 				"/content.v1.ContentService/ListCreatorContent": true,
 			},
 			InternalEndpoints: map[string]bool{
-				"/content.v1.InternalContentService/UpsertMediaBackedContent": true,
-				"/content.v1.InternalContentService/AttachJobExtension":       true,
-				"/content.v1.InternalContentService/BatchGetContentsByIds":    true,
-				"/content.v1.InternalContentService/CanArchiveContent":        true,
+				"/content.v1.InternalContentService/UpsertHeroMedia":                     true,
+				"/content.v1.InternalContentService/AttachJobExtension":                  true,
+				"/content.v1.InternalContentService/BatchGetContentsByIds":               true,
+				"/content.v1.InternalContentService/BatchGetContentsByHeroMediaAssetIds": true,
+				"/content.v1.InternalContentService/ListCreatorContentInternal":          true,
+				"/content.v1.InternalContentService/SearchContents":                      true,
+				"/content.v1.InternalContentService/GetContentsByHashtag":                true,
+				"/content.v1.InternalContentService/GetContentsByLocation":               true,
+				"/content.v1.InternalContentService/SearchHashtags":                      true,
+				"/content.v1.InternalContentService/CanArchiveContent":                   true,
 			},
 			EnableReflection: getenvBool("SERVICE_ENABLE_REFLECTION", true),
 		},
@@ -71,6 +83,10 @@ func Load() (*Config, error) {
 		},
 		JobService: JobServiceConfig{
 			BaseURL: getenv("JOB_SERVICE_URL", "http://localhost:8011"),
+		},
+		UserService: UserServiceConfig{
+			BaseURL: getenv("USER_SERVICE_URL", "http://localhost:8001"),
+			Timeout: getenvDuration("USER_SERVICE_TIMEOUT", 5*time.Second),
 		},
 	}
 	return cfg, nil

@@ -40,7 +40,8 @@ func main() {
 
 	repo := repository.NewContentRepository(db)
 	jobClient := client.NewJobClient(cfg.JobService.BaseURL, 5*time.Second)
-	svc := service.NewContentService(repo, jobClient)
+	userClient := client.NewUserClient(cfg.UserService.BaseURL, cfg.UserService.Timeout)
+	svc := service.NewContentService(repo, jobClient, userClient)
 	h := handler.NewHandler(svc)
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),

@@ -19,9 +19,34 @@ func NewContentRepository(db *sqlx.DB) *ContentRepository {
 
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, hero_media_asset_id,
-hls_url, thumbnail_url, caption, processing_status,
+hls_url, thumbnail_url, caption, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
 job_id, job_title, currency, estimated_price, accepted_price, job_status, bid_count, urgency, location_name,
 created_at, updated_at, archived_at, tombstoned_at`
+
+func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Content) (*models.Content, error) {
+	query := `
+INSERT INTO contents (
+  content_id, creator_id, content_type, state, visibility, caption, hashtags, mentions,
+  location_lat, location_lng, place_name, place_id, created_at, updated_at
+) VALUES (
+  :content_id, :creator_id, :content_type, :state, :visibility, :caption, :hashtags, :mentions,
+  :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
+)
+RETURNING ` + contentSelectColumns
+	rows, err := r.db.NamedQueryContext(ctx, query, item)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var out models.Content
+		if err := rows.StructScan(&out); err != nil {
+			return nil, err
+		}
+		return &out, nil
+	}
+	return nil, fmt.Errorf("create draft returned no row")
+}
 
 func (r *ContentRepository) GetByID(ctx context.Context, contentID string) (*models.Content, error) {
 	var item models.Content
@@ -66,9 +91,15 @@ func (r *ContentRepository) BatchGetByHeroMediaAssetIDs(ctx context.Context, med
 	return items, nil
 }
 
-func (r *ContentRepository) ListByCreator(ctx context.Context, creatorID, contentType string, limit, offset int) ([]*models.Content, int64, error) {
-	where := []string{"creator_id = $1", "state = 'live'"}
+func (r *ContentRepository) ListByCreator(ctx context.Context, creatorID, requestingUserID, contentType string, limit, offset int) ([]*models.Content, int64, error) {
+	where := []string{"creator_id = $1"}
 	args := []any{creatorID}
+	isOwnerView := strings.TrimSpace(requestingUserID) != "" && strings.TrimSpace(requestingUserID) == strings.TrimSpace(creatorID)
+	if isOwnerView {
+		where = append(where, "state IN ('live', 'draft')")
+	} else {
+		where = append(where, "state = 'live'", "visibility = 'public'")
+	}
 	if contentType != "" {
 		where = append(where, fmt.Sprintf("content_type = $%d", len(args)+1))
 		args = append(args, contentType)
@@ -88,34 +119,16 @@ func (r *ContentRepository) ListByCreator(ctx context.Context, creatorID, conten
 	return items, total, nil
 }
 
-func (r *ContentRepository) UpsertMediaBackedContent(ctx context.Context, item *models.Content) (*models.Content, error) {
+func (r *ContentRepository) UpsertHeroMedia(ctx context.Context, item *models.Content) (*models.Content, error) {
 	query := `
-INSERT INTO contents (
-  content_id, creator_id, content_type, state, visibility, hero_media_asset_id,
-  hls_url, thumbnail_url, caption, processing_status, created_at, updated_at
-) VALUES (
-  :content_id, :creator_id, :content_type, :state, :visibility, :hero_media_asset_id,
-  :hls_url, :thumbnail_url, :caption, :processing_status, NOW(), NOW()
-)
-ON CONFLICT (content_id) DO UPDATE SET
-  creator_id = EXCLUDED.creator_id,
-  content_type = EXCLUDED.content_type,
-  state = EXCLUDED.state,
-  visibility = EXCLUDED.visibility,
-  hero_media_asset_id = EXCLUDED.hero_media_asset_id,
-  hls_url = EXCLUDED.hls_url,
-  thumbnail_url = EXCLUDED.thumbnail_url,
-  caption = EXCLUDED.caption,
-  processing_status = EXCLUDED.processing_status,
-  archived_at = CASE
-    WHEN EXCLUDED.state = 'archived' THEN COALESCE(contents.archived_at, NOW())
-    ELSE NULL
-  END,
-  tombstoned_at = CASE
-    WHEN EXCLUDED.state = 'tombstoned' THEN COALESCE(contents.tombstoned_at, NOW())
-    ELSE NULL
-  END,
+UPDATE contents
+SET
+  hero_media_asset_id = :hero_media_asset_id,
+  hls_url = :hls_url,
+  thumbnail_url = :thumbnail_url,
+  processing_status = :processing_status,
   updated_at = NOW()
+WHERE content_id = :content_id AND creator_id = :creator_id
 RETURNING ` + contentSelectColumns
 	rows, err := r.db.NamedQueryContext(ctx, query, item)
 	if err != nil {
@@ -129,7 +142,62 @@ RETURNING ` + contentSelectColumns
 		}
 		return &out, nil
 	}
-	return nil, fmt.Errorf("upsert media content returned no row")
+	return nil, fmt.Errorf("upsert hero media returned no row")
+}
+
+func (r *ContentRepository) UpdateContent(ctx context.Context, item *models.Content, clearLocation bool) (*models.Content, error) {
+	query := `
+UPDATE contents
+SET
+  visibility = COALESCE(:visibility, visibility),
+  caption = :caption,
+  hashtags = :hashtags,
+  mentions = :mentions,
+  location_lat = CASE WHEN :clear_location THEN NULL ELSE :location_lat END,
+  location_lng = CASE WHEN :clear_location THEN NULL ELSE :location_lng END,
+  place_name = CASE WHEN :clear_location THEN NULL ELSE :place_name END,
+  place_id = CASE WHEN :clear_location THEN NULL ELSE :place_id END,
+  updated_at = NOW()
+WHERE content_id = :content_id AND creator_id = :creator_id AND state IN ('draft', 'live')
+RETURNING ` + contentSelectColumns
+	args := map[string]any{
+		"content_id":      item.ContentID,
+		"creator_id":      item.CreatorID,
+		"visibility":      nullableStringValue(item.Visibility),
+		"caption":         item.Caption,
+		"hashtags":        item.Hashtags,
+		"mentions":        item.Mentions,
+		"location_lat":    item.LocationLat,
+		"location_lng":    item.LocationLng,
+		"place_name":      item.PlaceName,
+		"place_id":        item.PlaceID,
+		"clear_location":  clearLocation,
+	}
+	rows, err := r.db.NamedQueryContext(ctx, query, args)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var out models.Content
+		if err := rows.StructScan(&out); err != nil {
+			return nil, err
+		}
+		return &out, nil
+	}
+	return nil, fmt.Errorf("update content returned no row")
+}
+
+func (r *ContentRepository) Publish(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
+	var out models.Content
+	if err := r.db.GetContext(ctx, &out, fmt.Sprintf(`
+UPDATE contents
+SET state = 'live', updated_at = NOW()
+WHERE content_id = $1 AND creator_id = $2 AND state = 'draft'
+RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (r *ContentRepository) AttachJobExtension(ctx context.Context, item *models.Content) (*models.Content, error) {
@@ -168,6 +236,110 @@ RETURNING ` + contentSelectColumns
 	return nil, fmt.Errorf("attach job extension returned no row")
 }
 
+func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limit, offset int) ([]*models.Content, int64, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return []*models.Content{}, 0, nil
+	}
+	tsQuery := "websearch_to_tsquery('simple', $1)"
+	where := "state = 'live' AND visibility = 'public' AND search_document @@ " + tsQuery
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM contents WHERE `+where, query); err != nil {
+		return nil, 0, err
+	}
+	items := []*models.Content{}
+	searchSQL := fmt.Sprintf(`
+SELECT %s FROM contents
+WHERE %s
+ORDER BY ts_rank(search_document, %s) DESC, updated_at DESC
+LIMIT $2 OFFSET $3`, contentSelectColumns, where, tsQuery)
+	if err := r.db.SelectContext(ctx, &items, searchSQL, query, limit, offset); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func (r *ContentRepository) ListByHashtag(ctx context.Context, hashtag string, limit, offset int) ([]*models.Content, int64, error) {
+	hashtag = strings.TrimSpace(strings.TrimPrefix(hashtag, "#"))
+	if hashtag == "" {
+		return []*models.Content{}, 0, nil
+	}
+	hashtag = strings.ToLower(hashtag)
+	where := "state = 'live' AND visibility = 'public' AND EXISTS (SELECT 1 FROM unnest(hashtags) tag WHERE lower(tag) = $1)"
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM contents WHERE `+where, hashtag); err != nil {
+		return nil, 0, err
+	}
+	items := []*models.Content{}
+	listSQL := fmt.Sprintf(`
+SELECT %s FROM contents
+WHERE %s
+ORDER BY updated_at DESC
+LIMIT $2 OFFSET $3`, contentSelectColumns, where)
+	if err := r.db.SelectContext(ctx, &items, listSQL, hashtag, limit, offset); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func (r *ContentRepository) ListByLocation(ctx context.Context, lat, lng, radiusKm float64, limit, offset int) ([]*models.Content, int64, error) {
+	if radiusKm <= 0 {
+		return []*models.Content{}, 0, nil
+	}
+	where := `
+state = 'live'
+AND visibility = 'public'
+AND location_lat IS NOT NULL
+AND location_lng IS NOT NULL
+AND (
+  6371 * acos(
+    least(1, greatest(-1,
+      cos(radians($1)) * cos(radians(location_lat)) * cos(radians(location_lng) - radians($2)) +
+      sin(radians($1)) * sin(radians(location_lat))
+    ))
+  )
+) <= $3`
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM contents WHERE `+where, lat, lng, radiusKm); err != nil {
+		return nil, 0, err
+	}
+	items := []*models.Content{}
+	listSQL := fmt.Sprintf(`
+SELECT %s FROM contents
+WHERE %s
+ORDER BY updated_at DESC
+LIMIT $4 OFFSET $5`, contentSelectColumns, where)
+	if err := r.db.SelectContext(ctx, &items, listSQL, lat, lng, radiusKm, limit, offset); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func (r *ContentRepository) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, error) {
+	query = strings.TrimSpace(strings.TrimPrefix(query, "#"))
+	if query == "" {
+		return []*models.HashtagCount{}, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	items := []*models.HashtagCount{}
+	searchSQL := `
+SELECT lower(tag) AS name, COUNT(*) AS use_count
+FROM contents c,
+LATERAL unnest(c.hashtags) AS tag
+WHERE c.state = 'live'
+  AND c.visibility = 'public'
+  AND lower(tag) LIKE lower($1) || '%'
+GROUP BY lower(tag)
+ORDER BY use_count DESC, name ASC
+LIMIT $2`
+	if err := r.db.SelectContext(ctx, &items, searchSQL, query, limit); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 func (r *ContentRepository) Archive(ctx context.Context, contentID string) (*models.Content, error) {
 	var out models.Content
 	if err := r.db.GetContext(ctx, &out, fmt.Sprintf(`
@@ -178,4 +350,11 @@ RETURNING %s`, contentSelectColumns), contentID); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+func nullableStringValue(value string) *string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return &value
 }

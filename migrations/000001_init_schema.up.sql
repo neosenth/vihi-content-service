@@ -4,11 +4,17 @@ CREATE TABLE IF NOT EXISTS contents (
   content_type VARCHAR(50) NOT NULL,
   state VARCHAR(50) NOT NULL,
   visibility VARCHAR(50) NOT NULL,
-  hero_media_asset_id UUID NOT NULL,
+  hero_media_asset_id UUID NULL,
   hls_url TEXT NOT NULL DEFAULT '',
   thumbnail_url TEXT NOT NULL DEFAULT '',
   caption TEXT NOT NULL DEFAULT '',
   processing_status TEXT NOT NULL DEFAULT '',
+  hashtags TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  mentions TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+  location_lat DOUBLE PRECISION NULL,
+  location_lng DOUBLE PRECISION NULL,
+  place_name TEXT NULL,
+  place_id TEXT NULL,
   job_id UUID NULL,
   job_title TEXT NULL,
   currency VARCHAR(10) NULL,
@@ -21,9 +27,28 @@ CREATE TABLE IF NOT EXISTS contents (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   archived_at TIMESTAMPTZ NULL,
-  tombstoned_at TIMESTAMPTZ NULL
+  tombstoned_at TIMESTAMPTZ NULL,
+  search_document tsvector GENERATED ALWAYS AS (
+    setweight(to_tsvector('simple', COALESCE(caption, '')), 'A') ||
+    setweight(to_tsvector('simple', array_to_string(hashtags, ' ')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(job_title, '')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(location_name, '')), 'B') ||
+    setweight(to_tsvector('simple', COALESCE(place_name, '')), 'B')
+  ) STORED
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_contents_hero_media_asset_id ON contents(hero_media_asset_id);
-CREATE INDEX IF NOT EXISTS idx_contents_creator_id ON contents(creator_id, updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_contents_content_type ON contents(content_type, state, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contents_hero_media_asset_id
+  ON contents(hero_media_asset_id)
+  WHERE hero_media_asset_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_contents_creator_id
+  ON contents(creator_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_contents_content_type
+  ON contents(content_type, state, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_contents_public_updated_at
+  ON contents(state, visibility, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_contents_search_document
+  ON contents USING GIN (search_document);
+CREATE INDEX IF NOT EXISTS idx_contents_hashtags
+  ON contents USING GIN (hashtags);
+CREATE INDEX IF NOT EXISTS idx_contents_location_lat_lng
+  ON contents(location_lat, location_lng);
