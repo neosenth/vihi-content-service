@@ -17,6 +17,10 @@ func NewContentRepository(db *sqlx.DB) *ContentRepository {
 	return &ContentRepository{db: db}
 }
 
+func (r *ContentRepository) DB() *sqlx.DB {
+	return r.db
+}
+
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, hero_media_asset_id,
 hls_url, thumbnail_url, caption, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
@@ -46,6 +50,14 @@ RETURNING ` + contentSelectColumns
 		return &out, nil
 	}
 	return nil, fmt.Errorf("create draft returned no row")
+}
+
+func (r *ContentRepository) GetByIDTx(ctx context.Context, tx *sqlx.Tx, contentID string) (*models.Content, error) {
+	var item models.Content
+	if err := tx.GetContext(ctx, &item, fmt.Sprintf(`SELECT %s FROM contents WHERE content_id = $1`, contentSelectColumns), contentID); err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 func (r *ContentRepository) GetByID(ctx context.Context, contentID string) (*models.Content, error) {
@@ -145,6 +157,20 @@ RETURNING ` + contentSelectColumns
 	return nil, fmt.Errorf("upsert hero media returned no row")
 }
 
+func (r *ContentRepository) UpsertHeroMediaTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
+	query := `
+UPDATE contents
+SET
+  hero_media_asset_id = :hero_media_asset_id,
+  hls_url = :hls_url,
+  thumbnail_url = :thumbnail_url,
+  processing_status = :processing_status,
+  updated_at = NOW()
+WHERE content_id = :content_id AND creator_id = :creator_id
+RETURNING ` + contentSelectColumns
+	return queryNamedContentTx(ctx, tx, query, item)
+}
+
 func (r *ContentRepository) UpdateContent(ctx context.Context, item *models.Content, clearLocation bool) (*models.Content, error) {
 	query := `
 UPDATE contents
@@ -161,17 +187,17 @@ SET
 WHERE content_id = :content_id AND creator_id = :creator_id AND state IN ('draft', 'live')
 RETURNING ` + contentSelectColumns
 	args := map[string]any{
-		"content_id":      item.ContentID,
-		"creator_id":      item.CreatorID,
-		"visibility":      nullableStringValue(item.Visibility),
-		"caption":         item.Caption,
-		"hashtags":        item.Hashtags,
-		"mentions":        item.Mentions,
-		"location_lat":    item.LocationLat,
-		"location_lng":    item.LocationLng,
-		"place_name":      item.PlaceName,
-		"place_id":        item.PlaceID,
-		"clear_location":  clearLocation,
+		"content_id":     item.ContentID,
+		"creator_id":     item.CreatorID,
+		"visibility":     nullableStringValue(item.Visibility),
+		"caption":        item.Caption,
+		"hashtags":       item.Hashtags,
+		"mentions":       item.Mentions,
+		"location_lat":   item.LocationLat,
+		"location_lng":   item.LocationLng,
+		"place_name":     item.PlaceName,
+		"place_id":       item.PlaceID,
+		"clear_location": clearLocation,
 	}
 	rows, err := r.db.NamedQueryContext(ctx, query, args)
 	if err != nil {
@@ -188,9 +214,52 @@ RETURNING ` + contentSelectColumns
 	return nil, fmt.Errorf("update content returned no row")
 }
 
+func (r *ContentRepository) UpdateContentTx(ctx context.Context, tx *sqlx.Tx, item *models.Content, clearLocation bool) (*models.Content, error) {
+	query := `
+UPDATE contents
+SET
+  visibility = COALESCE(:visibility, visibility),
+  caption = :caption,
+  hashtags = :hashtags,
+  mentions = :mentions,
+  location_lat = CASE WHEN :clear_location THEN NULL ELSE :location_lat END,
+  location_lng = CASE WHEN :clear_location THEN NULL ELSE :location_lng END,
+  place_name = CASE WHEN :clear_location THEN NULL ELSE :place_name END,
+  place_id = CASE WHEN :clear_location THEN NULL ELSE :place_id END,
+  updated_at = NOW()
+WHERE content_id = :content_id AND creator_id = :creator_id AND state IN ('draft', 'live')
+RETURNING ` + contentSelectColumns
+	args := map[string]any{
+		"content_id":     item.ContentID,
+		"creator_id":     item.CreatorID,
+		"visibility":     nullableStringValue(item.Visibility),
+		"caption":        item.Caption,
+		"hashtags":       item.Hashtags,
+		"mentions":       item.Mentions,
+		"location_lat":   item.LocationLat,
+		"location_lng":   item.LocationLng,
+		"place_name":     item.PlaceName,
+		"place_id":       item.PlaceID,
+		"clear_location": clearLocation,
+	}
+	return queryNamedContentTx(ctx, tx, query, args)
+}
+
 func (r *ContentRepository) Publish(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
 	var out models.Content
 	if err := r.db.GetContext(ctx, &out, fmt.Sprintf(`
+UPDATE contents
+SET state = 'live', updated_at = NOW()
+WHERE content_id = $1 AND creator_id = $2 AND state = 'draft'
+RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (r *ContentRepository) PublishTx(ctx context.Context, tx *sqlx.Tx, contentID, creatorID string) (*models.Content, error) {
+	var out models.Content
+	if err := tx.GetContext(ctx, &out, fmt.Sprintf(`
 UPDATE contents
 SET state = 'live', updated_at = NOW()
 WHERE content_id = $1 AND creator_id = $2 AND state = 'draft'
@@ -234,6 +303,30 @@ RETURNING ` + contentSelectColumns
 		return &out, nil
 	}
 	return nil, fmt.Errorf("attach job extension returned no row")
+}
+
+func (r *ContentRepository) AttachJobExtensionTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
+	query := `
+UPDATE contents
+SET
+  content_type = :content_type,
+  state = CASE
+    WHEN state IN ('archived', 'tombstoned') THEN state
+    ELSE 'live'
+  END,
+  job_id = :job_id,
+  job_title = :job_title,
+  currency = :currency,
+  estimated_price = :estimated_price,
+  accepted_price = :accepted_price,
+  job_status = :job_status,
+  bid_count = :bid_count,
+  urgency = :urgency,
+  location_name = :location_name,
+  updated_at = NOW()
+WHERE content_id = :content_id
+RETURNING ` + contentSelectColumns
+	return queryNamedContentTx(ctx, tx, query, item)
 }
 
 func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limit, offset int) ([]*models.Content, int64, error) {
@@ -347,6 +440,31 @@ UPDATE contents
 SET state = 'archived', archived_at = NOW(), tombstoned_at = NULL, updated_at = NOW()
 WHERE content_id = $1
 RETURNING %s`, contentSelectColumns), contentID); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (r *ContentRepository) ArchiveTx(ctx context.Context, tx *sqlx.Tx, contentID string) (*models.Content, error) {
+	var out models.Content
+	if err := tx.GetContext(ctx, &out, fmt.Sprintf(`
+UPDATE contents
+SET state = 'archived', archived_at = NOW(), tombstoned_at = NULL, updated_at = NOW()
+WHERE content_id = $1
+RETURNING %s`, contentSelectColumns), contentID); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func queryNamedContentTx(ctx context.Context, tx *sqlx.Tx, query string, arg any) (*models.Content, error) {
+	bound, args, err := sqlx.Named(query, arg)
+	if err != nil {
+		return nil, err
+	}
+	bound = tx.Rebind(bound)
+	var out models.Content
+	if err := tx.GetContext(ctx, &out, bound, args...); err != nil {
 		return nil, err
 	}
 	return &out, nil

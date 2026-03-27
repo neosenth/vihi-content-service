@@ -2,17 +2,20 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
+	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
 
 type ContentService struct {
 	repo       *repository.ContentRepository
+	outboxRepo *repository.ContentOutboxRepository
 	jobClient  *client.JobClient
 	userClient *client.UserClient
 }
@@ -36,8 +39,8 @@ func newPolicyError(reasonCode, message string) error {
 	}
 }
 
-func NewContentService(repo *repository.ContentRepository, jobClient *client.JobClient, userClient *client.UserClient) *ContentService {
-	return &ContentService{repo: repo, jobClient: jobClient, userClient: userClient}
+func NewContentService(repo *repository.ContentRepository, outboxRepo *repository.ContentOutboxRepository, jobClient *client.JobClient, userClient *client.UserClient) *ContentService {
+	return &ContentService{repo: repo, outboxRepo: outboxRepo, jobClient: jobClient, userClient: userClient}
 }
 
 func (s *ContentService) GetContent(ctx context.Context, contentID string) (*models.Content, error) {
@@ -113,7 +116,22 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 	if !msg.GetClearLocation() {
 		applyLocation(item, msg.GetLocation())
 	}
-	return s.repo.UpdateContent(ctx, item, msg.GetClearLocation())
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin update content tx: %w", err)
+	}
+	defer tx.Rollback()
+	updated, err := s.repo.UpdateContentTx(ctx, tx, item, msg.GetClearLocation())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventUpdated, updated); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit update content tx: %w", err)
+	}
+	return updated, nil
 }
 
 func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
@@ -136,7 +154,22 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 	if item.State == "archived" || item.State == "tombstoned" {
 		return nil, newPolicyError("content_terminal", "content is not publishable in its current state")
 	}
-	return s.repo.Publish(ctx, contentID, creatorID)
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin publish content tx: %w", err)
+	}
+	defer tx.Rollback()
+	published, err := s.repo.PublishTx(ctx, tx, contentID, creatorID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventPublished, published); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit publish content tx: %w", err)
+	}
+	return published, nil
 }
 
 func (s *ContentService) UpsertHeroMedia(ctx context.Context, msg *contentv1.UpsertHeroMediaRequest) (*models.Content, error) {
@@ -148,7 +181,22 @@ func (s *ContentService) UpsertHeroMedia(ctx context.Context, msg *contentv1.Ups
 		ThumbnailURL:     msg.GetHeroMedia().GetThumbnailUrl(),
 		ProcessingStatus: msg.GetHeroMedia().GetProcessingStatus(),
 	}
-	return s.repo.UpsertHeroMedia(ctx, item)
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin upsert hero tx: %w", err)
+	}
+	defer tx.Rollback()
+	updated, err := s.repo.UpsertHeroMediaTx(ctx, tx, item)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventHeroMediaChanged, updated); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit upsert hero tx: %w", err)
+	}
+	return updated, nil
 }
 
 func (s *ContentService) AttachJobExtension(ctx context.Context, msg *contentv1.AttachJobExtensionRequest) (*models.Content, error) {
@@ -169,7 +217,22 @@ func (s *ContentService) AttachJobExtension(ctx context.Context, msg *contentv1.
 		Urgency:        stringPtr(job.GetUrgency()),
 		LocationName:   stringPtr(job.GetLocationName()),
 	}
-	return s.repo.AttachJobExtension(ctx, item)
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin attach job extension tx: %w", err)
+	}
+	defer tx.Rollback()
+	updated, err := s.repo.AttachJobExtensionTx(ctx, tx, item)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventJobExtensionUpdate, updated); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit attach job extension tx: %w", err)
+	}
+	return updated, nil
 }
 
 func (s *ContentService) BatchGetContentsByIDs(ctx context.Context, contentIDs []string) ([]*models.Content, error) {
@@ -246,7 +309,48 @@ func (s *ContentService) ArchiveContent(ctx context.Context, contentID, actorID 
 	if !allowed {
 		return nil, newPolicyError(reasonCode, message)
 	}
-	return s.repo.Archive(ctx, contentID)
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin archive content tx: %w", err)
+	}
+	defer tx.Rollback()
+	archived, err := s.repo.ArchiveTx(ctx, tx, contentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventArchived, archived); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit archive content tx: %w", err)
+	}
+	return archived, nil
+}
+
+func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, eventType string, item *models.Content) error {
+	if s.outboxRepo == nil || item == nil {
+		return nil
+	}
+	payload := models.ContentLifecyclePayload{
+		EventType:        eventType,
+		ContentID:        item.ContentID,
+		CreatorID:        item.CreatorID,
+		ContentType:      item.ContentType,
+		State:            item.State,
+		Visibility:       item.Visibility,
+		HeroMediaAssetID: item.HeroMediaAssetID,
+		HLSURL:           item.HLSURL,
+		ThumbnailURL:     item.ThumbnailURL,
+		ProcessingStatus: item.ProcessingStatus,
+		Caption:          item.Caption,
+		JobID:            item.JobID,
+		JobStatus:        item.JobStatus,
+		UpdatedAtUnixMs:  item.UpdatedAt.UnixMilli(),
+	}
+	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
+		return fmt.Errorf("enqueue content lifecycle event: %w", err)
+	}
+	return nil
 }
 
 func contentTypeFromProto(v contentv1.ContentType) string {

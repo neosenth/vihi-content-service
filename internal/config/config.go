@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
 type Config struct {
 	Service     ServiceConfig
 	Database    DatabaseConfig
+	NATS        NATSConfig
 	JobService  JobServiceConfig
 	UserService UserServiceConfig
 }
@@ -43,6 +45,12 @@ type JobServiceConfig struct {
 type UserServiceConfig struct {
 	BaseURL string
 	Timeout time.Duration
+}
+
+type NATSConfig struct {
+	Servers       []string
+	AuthToken     string
+	SubjectEvents string
 }
 
 func Load() (*Config, error) {
@@ -80,6 +88,11 @@ func Load() (*Config, error) {
 			MaxOpenConns:    getenvInt("DB_MAX_OPEN_CONNS", 25),
 			MaxIdleConns:    getenvInt("DB_MAX_IDLE_CONNS", 5),
 			ConnMaxLifetime: getenvDuration("DB_CONN_MAX_LIFETIME", 5*time.Minute),
+		},
+		NATS: NATSConfig{
+			Servers:       getenvSlice("NATS_SERVERS", []string{}),
+			AuthToken:     getenv("NATS_AUTH_TOKEN", ""),
+			SubjectEvents: getenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
 		},
 		JobService: JobServiceConfig{
 			BaseURL: getenv("JOB_SERVICE_URL", "http://localhost:8011"),
@@ -129,6 +142,22 @@ func getenvDuration(key string, fallback time.Duration) time.Duration {
 	if value := os.Getenv(key); value != "" {
 		if parsed, err := time.ParseDuration(value); err == nil {
 			return parsed
+		}
+	}
+	return fallback
+}
+
+func getenvSlice(key string, fallback []string) []string {
+	if value := os.Getenv(key); value != "" {
+		parts := strings.Split(value, ",")
+		out := make([]string, 0, len(parts))
+		for _, part := range parts {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		if len(out) > 0 {
+			return out
 		}
 	}
 	return fallback

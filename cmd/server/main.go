@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/grpcreflect"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/events"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
@@ -39,9 +40,18 @@ func main() {
 	db.SetConnMaxLifetime(cfg.Database.ConnMaxLifetime)
 
 	repo := repository.NewContentRepository(db)
+	outboxRepo := repository.NewContentOutboxRepository(db)
 	jobClient := client.NewJobClient(cfg.JobService.BaseURL, 5*time.Second)
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, cfg.UserService.Timeout)
-	svc := service.NewContentService(repo, jobClient, userClient)
+	publisher, err := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
+	if err != nil {
+		log.Fatalf("create content event publisher: %v", err)
+	}
+	defer publisher.Close()
+	dispatcher := service.NewContentOutboxDispatcher(outboxRepo, publisher)
+	dispatcher.Start()
+	defer dispatcher.Stop()
+	svc := service.NewContentService(repo, outboxRepo, jobClient, userClient)
 	h := handler.NewHandler(svc)
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),
