@@ -1,0 +1,119 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+type Config struct {
+	Service    ServiceConfig
+	Database   DatabaseConfig
+	JobService JobServiceConfig
+}
+
+type ServiceConfig struct {
+	Name              string
+	Host              string
+	Port              int
+	ServiceName       string
+	PublicEndpoints   map[string]bool
+	InternalEndpoints map[string]bool
+	EnableReflection  bool
+}
+
+type DatabaseConfig struct {
+	Host            string
+	Port            int
+	User            string
+	Password        string
+	Database        string
+	SSLMode         string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+type JobServiceConfig struct {
+	BaseURL string
+}
+
+func Load() (*Config, error) {
+	cfg := &Config{
+		Service: ServiceConfig{
+			Name:        getenv("SERVICE_NAME", "vihi-content-service"),
+			Host:        getenv("SERVICE_HOST", "0.0.0.0"),
+			Port:        getenvInt("SERVICE_PORT", 8016),
+			ServiceName: getenv("SERVICE_NAME", "content-service"),
+			PublicEndpoints: map[string]bool{
+				"/content.v1.ContentService/GetContent":         true,
+				"/content.v1.ContentService/ListCreatorContent": true,
+			},
+			InternalEndpoints: map[string]bool{
+				"/content.v1.InternalContentService/UpsertMediaBackedContent": true,
+				"/content.v1.InternalContentService/AttachJobExtension":       true,
+				"/content.v1.InternalContentService/BatchGetContentsByIds":    true,
+				"/content.v1.InternalContentService/CanArchiveContent":        true,
+			},
+			EnableReflection: getenvBool("SERVICE_ENABLE_REFLECTION", true),
+		},
+		Database: DatabaseConfig{
+			Host:            getenv("DB_HOST", "localhost"),
+			Port:            getenvInt("DB_PORT", 5432),
+			User:            getenv("DB_USER", "vihi"),
+			Password:        getenv("DB_PASSWORD", "vihi"),
+			Database:        getenv("DB_NAME", "vihi_content_db"),
+			SSLMode:         getenv("DB_SSLMODE", "disable"),
+			MaxOpenConns:    getenvInt("DB_MAX_OPEN_CONNS", 25),
+			MaxIdleConns:    getenvInt("DB_MAX_IDLE_CONNS", 5),
+			ConnMaxLifetime: getenvDuration("DB_CONN_MAX_LIFETIME", 5*time.Minute),
+		},
+		JobService: JobServiceConfig{
+			BaseURL: getenv("JOB_SERVICE_URL", "http://localhost:8011"),
+		},
+	}
+	return cfg, nil
+}
+
+func (d DatabaseConfig) DSN() string {
+	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
+		d.Host, d.Port, d.User, d.Password, d.Database, d.SSLMode)
+}
+
+func getenv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func getenvInt(key string, fallback int) int {
+	if value := os.Getenv(key); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func getenvBool(key string, fallback bool) bool {
+	if value := os.Getenv(key); value != "" {
+		switch value {
+		case "1", "true", "TRUE", "yes", "YES":
+			return true
+		case "0", "false", "FALSE", "no", "NO":
+			return false
+		}
+	}
+	return fallback
+}
+
+func getenvDuration(key string, fallback time.Duration) time.Duration {
+	if value := os.Getenv(key); value != "" {
+		if parsed, err := time.ParseDuration(value); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
