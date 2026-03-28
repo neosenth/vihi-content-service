@@ -13,6 +13,10 @@ type ContentRepository struct {
 	db *sqlx.DB
 }
 
+type namedContentExecutor interface {
+	GetContext(ctx context.Context, dest any, query string, args ...any) error
+}
+
 func NewContentRepository(db *sqlx.DB) *ContentRepository {
 	return &ContentRepository{db: db}
 }
@@ -37,19 +41,7 @@ INSERT INTO contents (
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
 )
 RETURNING ` + contentSelectColumns
-	rows, err := r.db.NamedQueryContext(ctx, query, item)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var out models.Content
-		if err := rows.StructScan(&out); err != nil {
-			return nil, err
-		}
-		return &out, nil
-	}
-	return nil, fmt.Errorf("create draft returned no row")
+	return queryNamedContent(ctx, r.db, query, item)
 }
 
 func (r *ContentRepository) GetByIDTx(ctx context.Context, tx *sqlx.Tx, contentID string) (*models.Content, error) {
@@ -142,19 +134,7 @@ SET
   updated_at = NOW()
 WHERE content_id = :content_id AND creator_id = :creator_id
 RETURNING ` + contentSelectColumns
-	rows, err := r.db.NamedQueryContext(ctx, query, item)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var out models.Content
-		if err := rows.StructScan(&out); err != nil {
-			return nil, err
-		}
-		return &out, nil
-	}
-	return nil, fmt.Errorf("upsert hero media returned no row")
+	return queryNamedContent(ctx, r.db, query, item)
 }
 
 func (r *ContentRepository) UpsertHeroMediaTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
@@ -168,7 +148,7 @@ SET
   updated_at = NOW()
 WHERE content_id = :content_id AND creator_id = :creator_id
 RETURNING ` + contentSelectColumns
-	return queryNamedContentTx(ctx, tx, query, item)
+	return queryNamedContent(ctx, tx, query, item)
 }
 
 func (r *ContentRepository) UpdateContent(ctx context.Context, item *models.Content, clearLocation bool) (*models.Content, error) {
@@ -199,19 +179,7 @@ RETURNING ` + contentSelectColumns
 		"place_id":       item.PlaceID,
 		"clear_location": clearLocation,
 	}
-	rows, err := r.db.NamedQueryContext(ctx, query, args)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var out models.Content
-		if err := rows.StructScan(&out); err != nil {
-			return nil, err
-		}
-		return &out, nil
-	}
-	return nil, fmt.Errorf("update content returned no row")
+	return queryNamedContent(ctx, r.db, query, args)
 }
 
 func (r *ContentRepository) UpdateContentTx(ctx context.Context, tx *sqlx.Tx, item *models.Content, clearLocation bool) (*models.Content, error) {
@@ -242,7 +210,7 @@ RETURNING ` + contentSelectColumns
 		"place_id":       item.PlaceID,
 		"clear_location": clearLocation,
 	}
-	return queryNamedContentTx(ctx, tx, query, args)
+	return queryNamedContent(ctx, tx, query, args)
 }
 
 func (r *ContentRepository) Publish(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
@@ -290,19 +258,7 @@ SET
   updated_at = NOW()
 WHERE content_id = :content_id
 RETURNING ` + contentSelectColumns
-	rows, err := r.db.NamedQueryContext(ctx, query, item)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var out models.Content
-		if err := rows.StructScan(&out); err != nil {
-			return nil, err
-		}
-		return &out, nil
-	}
-	return nil, fmt.Errorf("attach gig extension returned no row")
+	return queryNamedContent(ctx, r.db, query, item)
 }
 
 func (r *ContentRepository) AttachGigExtensionTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
@@ -326,7 +282,7 @@ SET
   updated_at = NOW()
 WHERE content_id = :content_id
 RETURNING ` + contentSelectColumns
-	return queryNamedContentTx(ctx, tx, query, item)
+	return queryNamedContent(ctx, tx, query, item)
 }
 
 func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limit, offset int) ([]*models.Content, int64, error) {
@@ -457,17 +413,115 @@ RETURNING %s`, contentSelectColumns), contentID); err != nil {
 	return &out, nil
 }
 
-func queryNamedContentTx(ctx context.Context, tx *sqlx.Tx, query string, arg any) (*models.Content, error) {
-	bound, args, err := sqlx.Named(query, arg)
+func queryNamedContent(ctx context.Context, exec namedContentExecutor, query string, arg any) (*models.Content, error) {
+	escapedQuery := escapePostgresCasts(query)
+	bound, args, err := sqlx.BindNamed(sqlx.DOLLAR, escapedQuery, arg)
 	if err != nil {
 		return nil, err
 	}
-	bound = tx.Rebind(bound)
+	bound = restorePostgresCasts(bound)
+	if hasUnboundNamedParams(bound) {
+		return nil, fmt.Errorf("named parameter binding incomplete")
+	}
 	var out models.Content
-	if err := tx.GetContext(ctx, &out, bound, args...); err != nil {
+	if err := exec.GetContext(ctx, &out, bound, args...); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+const postgresCastSentinel = "__POSTGRES_CAST__"
+
+func escapePostgresCasts(query string) string {
+	return strings.ReplaceAll(query, "::", postgresCastSentinel)
+}
+
+func restorePostgresCasts(query string) string {
+	return strings.ReplaceAll(query, postgresCastSentinel, "::")
+}
+
+func hasUnboundNamedParams(query string) bool {
+	inSingleQuote := false
+	inDoubleQuote := false
+	inLineComment := false
+	inBlockComment := false
+	for i := 0; i < len(query); i++ {
+		if inLineComment {
+			if query[i] == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			if query[i] == '*' && i+1 < len(query) && query[i+1] == '/' {
+				inBlockComment = false
+				i++
+			}
+			continue
+		}
+		if inSingleQuote {
+			if query[i] == '\'' {
+				if i+1 < len(query) && query[i+1] == '\'' {
+					i++
+					continue
+				}
+				inSingleQuote = false
+			}
+			continue
+		}
+		if inDoubleQuote {
+			if query[i] == '"' {
+				if i+1 < len(query) && query[i+1] == '"' {
+					i++
+					continue
+				}
+				inDoubleQuote = false
+			}
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			inLineComment = true
+			i++
+			continue
+		}
+		if query[i] == '/' && i+1 < len(query) && query[i+1] == '*' {
+			inBlockComment = true
+			i++
+			continue
+		}
+		if query[i] == '\'' {
+			inSingleQuote = true
+			continue
+		}
+		if query[i] == '"' {
+			inDoubleQuote = true
+			continue
+		}
+		if query[i] != ':' || i+1 >= len(query) {
+			continue
+		}
+		if query[i+1] == ':' {
+			i++
+			continue
+		}
+		if isNamedParamChar(query[i+1], true) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNamedParamChar(ch byte, first bool) bool {
+	if ch == '_' {
+		return true
+	}
+	if ch >= 'a' && ch <= 'z' {
+		return true
+	}
+	if ch >= 'A' && ch <= 'Z' {
+		return true
+	}
+	return !first && ch >= '0' && ch <= '9'
 }
 
 func nullableStringValue(value string) *string {
