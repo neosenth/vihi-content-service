@@ -102,8 +102,8 @@ func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[c
 	contentType := ""
 	if req.Msg.ContentTypeFilter != nil {
 		switch *req.Msg.ContentTypeFilter {
-		case contentv1.ContentType_CONTENT_TYPE_JOB_POST:
-			contentType = "job_post"
+		case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
+			contentType = "gig_post"
 		case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 			contentType = "video_post"
 		}
@@ -143,12 +143,12 @@ func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[cont
 	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: modelToProto(item)}), nil
 }
 
-func (h *Handler) AttachJobExtension(ctx context.Context, req *connect.Request[contentv1.AttachJobExtensionRequest]) (*connect.Response[contentv1.AttachJobExtensionResponse], error) {
-	item, err := h.svc.AttachJobExtension(ctx, req.Msg)
+func (h *Handler) AttachGigExtension(ctx context.Context, req *connect.Request[contentv1.AttachGigExtensionRequest]) (*connect.Response[contentv1.AttachGigExtensionResponse], error) {
+	item, err := h.svc.AttachGigExtension(ctx, req.Msg)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&contentv1.AttachJobExtensionResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.AttachGigExtensionResponse{Content: modelToProto(item)}), nil
 }
 
 func (h *Handler) BatchGetContentsByIds(ctx context.Context, req *connect.Request[contentv1.BatchGetContentsByIdsRequest]) (*connect.Response[contentv1.BatchGetContentsByIdsResponse], error) {
@@ -181,8 +181,8 @@ func (h *Handler) ListCreatorContentInternal(ctx context.Context, req *connect.R
 	contentType := ""
 	if req.Msg.ContentTypeFilter != nil {
 		switch *req.Msg.ContentTypeFilter {
-		case contentv1.ContentType_CONTENT_TYPE_JOB_POST:
-			contentType = "job_post"
+		case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
+			contentType = "gig_post"
 		case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 			contentType = "video_post"
 		}
@@ -319,27 +319,27 @@ func modelToProto(item *models.Content) *contentv1.Content {
 	if item.TombstonedAt != nil {
 		resp.TombstonedAt = item.TombstonedAt.Unix()
 	}
-	if item.JobID != nil {
-		job := &contentv1.JobExtensionSummary{
-			JobId:          *item.JobID,
-			Title:          deref(item.JobTitle),
+	if item.GigID != nil {
+		gig := &contentv1.GigExtensionSummary{
+			GigId:          *item.GigID,
+			Title:          deref(item.GigTitle),
 			Currency:       deref(item.Currency),
 			EstimatedPrice: derefInt64(item.EstimatedPrice),
 			AcceptedPrice:  derefInt64(item.AcceptedPrice),
-			JobStatus:      deref(item.JobStatus),
-			BidCount:       derefInt32(item.BidCount),
+			GigStatus:      deref(item.GigStatus),
+			QuoteCount:       derefInt32(item.QuoteCount),
 			Urgency:        deref(item.Urgency),
 			LocationName:   deref(item.LocationName),
 		}
-		resp.Job = job
+		resp.Gig = gig
 	}
 	return resp
 }
 
 func protoContentType(value string) contentv1.ContentType {
 	switch value {
-	case "job_post":
-		return contentv1.ContentType_CONTENT_TYPE_JOB_POST
+	case "gig_post":
+		return contentv1.ContentType_CONTENT_TYPE_GIG_POST
 	default:
 		return contentv1.ContentType_CONTENT_TYPE_VIDEO_POST
 	}

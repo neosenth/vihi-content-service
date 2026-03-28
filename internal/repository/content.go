@@ -24,7 +24,7 @@ func (r *ContentRepository) DB() *sqlx.DB {
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, hero_media_asset_id,
 hls_url, thumbnail_url, caption, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
-job_id, job_title, currency, estimated_price, accepted_price, job_status, bid_count, urgency, location_name,
+gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name,
 created_at, updated_at, archived_at, tombstoned_at`
 
 func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Content) (*models.Content, error) {
@@ -269,7 +269,7 @@ RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
 	return &out, nil
 }
 
-func (r *ContentRepository) AttachJobExtension(ctx context.Context, item *models.Content) (*models.Content, error) {
+func (r *ContentRepository) AttachGigExtension(ctx context.Context, item *models.Content) (*models.Content, error) {
 	query := `
 UPDATE contents
 SET
@@ -278,13 +278,13 @@ SET
     WHEN state IN ('archived', 'tombstoned') THEN state
     ELSE 'live'
   END,
-  job_id = :job_id,
-  job_title = :job_title,
+  gig_id = :gig_id,
+  gig_title = :gig_title,
   currency = :currency,
   estimated_price = :estimated_price,
   accepted_price = :accepted_price,
-  job_status = :job_status,
-  bid_count = :bid_count,
+  gig_status = :gig_status,
+  quote_count = :quote_count,
   urgency = :urgency,
   location_name = :location_name,
   updated_at = NOW()
@@ -302,10 +302,10 @@ RETURNING ` + contentSelectColumns
 		}
 		return &out, nil
 	}
-	return nil, fmt.Errorf("attach job extension returned no row")
+	return nil, fmt.Errorf("attach gig extension returned no row")
 }
 
-func (r *ContentRepository) AttachJobExtensionTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
+func (r *ContentRepository) AttachGigExtensionTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
 	query := `
 UPDATE contents
 SET
@@ -314,13 +314,13 @@ SET
     WHEN state IN ('archived', 'tombstoned') THEN state
     ELSE 'live'
   END,
-  job_id = :job_id,
-  job_title = :job_title,
+  gig_id = :gig_id,
+  gig_title = :gig_title,
   currency = :currency,
   estimated_price = :estimated_price,
   accepted_price = :accepted_price,
-  job_status = :job_status,
-  bid_count = :bid_count,
+  gig_status = :gig_status,
+  quote_count = :quote_count,
   urgency = :urgency,
   location_name = :location_name,
   updated_at = NOW()

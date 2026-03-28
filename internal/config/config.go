@@ -12,7 +12,7 @@ type Config struct {
 	Service     ServiceConfig
 	Database    DatabaseConfig
 	NATS        NATSConfig
-	JobService  JobServiceConfig
+	GigService  GigServiceConfig
 	UserService UserServiceConfig
 }
 
@@ -38,7 +38,7 @@ type DatabaseConfig struct {
 	ConnMaxLifetime time.Duration
 }
 
-type JobServiceConfig struct {
+type GigServiceConfig struct {
 	BaseURL string
 }
 
@@ -66,7 +66,7 @@ func Load() (*Config, error) {
 			},
 			InternalEndpoints: map[string]bool{
 				"/content.v1.InternalContentService/UpsertHeroMedia":                     true,
-				"/content.v1.InternalContentService/AttachJobExtension":                  true,
+				"/content.v1.InternalContentService/AttachGigExtension":                  true,
 				"/content.v1.InternalContentService/BatchGetContentsByIds":               true,
 				"/content.v1.InternalContentService/BatchGetContentsByHeroMediaAssetIds": true,
 				"/content.v1.InternalContentService/ListCreatorContentInternal":          true,
@@ -94,8 +94,8 @@ func Load() (*Config, error) {
 			AuthToken:     getenv("NATS_AUTH_TOKEN", ""),
 			SubjectEvents: getenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
 		},
-		JobService: JobServiceConfig{
-			BaseURL: getenv("JOB_SERVICE_URL", "http://localhost:8011"),
+		GigService: GigServiceConfig{
+			BaseURL: getenv("GIG_SERVICE_URL", "http://localhost:8011"),
 		},
 		UserService: UserServiceConfig{
 			BaseURL: getenv("USER_SERVICE_URL", "http://localhost:8001"),

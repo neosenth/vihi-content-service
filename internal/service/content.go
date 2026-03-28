@@ -16,7 +16,7 @@ import (
 type ContentService struct {
 	repo       *repository.ContentRepository
 	outboxRepo *repository.ContentOutboxRepository
-	jobClient  *client.JobClient
+	gigClient  *client.GigClient
 	userClient *client.UserClient
 }
 
@@ -39,8 +39,8 @@ func newPolicyError(reasonCode, message string) error {
 	}
 }
 
-func NewContentService(repo *repository.ContentRepository, outboxRepo *repository.ContentOutboxRepository, jobClient *client.JobClient, userClient *client.UserClient) *ContentService {
-	return &ContentService{repo: repo, outboxRepo: outboxRepo, jobClient: jobClient, userClient: userClient}
+func NewContentService(repo *repository.ContentRepository, outboxRepo *repository.ContentOutboxRepository, gigClient *client.GigClient, userClient *client.UserClient) *ContentService {
+	return &ContentService{repo: repo, outboxRepo: outboxRepo, gigClient: gigClient, userClient: userClient}
 }
 
 func (s *ContentService) GetContent(ctx context.Context, contentID string) (*models.Content, error) {
@@ -199,38 +199,38 @@ func (s *ContentService) UpsertHeroMedia(ctx context.Context, msg *contentv1.Ups
 	return updated, nil
 }
 
-func (s *ContentService) AttachJobExtension(ctx context.Context, msg *contentv1.AttachJobExtensionRequest) (*models.Content, error) {
-	job := msg.GetJob()
-	bidCount := job.GetBidCount()
-	estimatedPrice := job.GetEstimatedPrice()
-	acceptedPrice := job.GetAcceptedPrice()
+func (s *ContentService) AttachGigExtension(ctx context.Context, msg *contentv1.AttachGigExtensionRequest) (*models.Content, error) {
+	gig := msg.GetGig()
+	quoteCount := gig.GetQuoteCount()
+	estimatedPrice := gig.GetEstimatedPrice()
+	acceptedPrice := gig.GetAcceptedPrice()
 	item := &models.Content{
 		ContentID:      msg.GetContentId(),
-		ContentType:    "job_post",
-		JobID:          stringPtr(job.GetJobId()),
-		JobTitle:       stringPtr(job.GetTitle()),
-		Currency:       stringPtr(job.GetCurrency()),
+		ContentType:    "gig_post",
+		GigID:          stringPtr(gig.GetGigId()),
+		GigTitle:       stringPtr(gig.GetTitle()),
+		Currency:       stringPtr(gig.GetCurrency()),
 		EstimatedPrice: &estimatedPrice,
 		AcceptedPrice:  &acceptedPrice,
-		JobStatus:      stringPtr(job.GetJobStatus()),
-		BidCount:       &bidCount,
-		Urgency:        stringPtr(job.GetUrgency()),
-		LocationName:   stringPtr(job.GetLocationName()),
+		GigStatus:      stringPtr(gig.GetGigStatus()),
+		QuoteCount:       &quoteCount,
+		Urgency:        stringPtr(gig.GetUrgency()),
+		LocationName:   stringPtr(gig.GetLocationName()),
 	}
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin attach job extension tx: %w", err)
+		return nil, fmt.Errorf("begin attach gig extension tx: %w", err)
 	}
 	defer tx.Rollback()
-	updated, err := s.repo.AttachJobExtensionTx(ctx, tx, item)
+	updated, err := s.repo.AttachGigExtensionTx(ctx, tx, item)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventJobExtensionUpdate, updated); err != nil {
+	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventGigExtensionUpdate, updated); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit attach job extension tx: %w", err)
+		return nil, fmt.Errorf("commit attach gig extension tx: %w", err)
 	}
 	return updated, nil
 }
@@ -291,8 +291,8 @@ func (s *ContentService) CanArchiveContent(ctx context.Context, contentID, actor
 	if item.State == "tombstoned" {
 		return false, "content_terminal", "content is already tombstoned", nil
 	}
-	if s.jobClient != nil && actorID != "" {
-		resp, err := s.jobClient.CanArchiveContent(ctx, contentID, actorID)
+	if s.gigClient != nil && actorID != "" {
+		resp, err := s.gigClient.CanArchiveContent(ctx, contentID, actorID)
 		if err != nil {
 			return false, "", "", err
 		}
@@ -343,8 +343,8 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 		ThumbnailURL:     item.ThumbnailURL,
 		ProcessingStatus: item.ProcessingStatus,
 		Caption:          item.Caption,
-		JobID:            item.JobID,
-		JobStatus:        item.JobStatus,
+		GigID:            item.GigID,
+		GigStatus:        item.GigStatus,
 		UpdatedAtUnixMs:  item.UpdatedAt.UnixMilli(),
 	}
 	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
@@ -355,8 +355,8 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 
 func contentTypeFromProto(v contentv1.ContentType) string {
 	switch v {
-	case contentv1.ContentType_CONTENT_TYPE_JOB_POST:
-		return "job_post"
+	case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
+		return "gig_post"
 	case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 		return "video_post"
 	default:

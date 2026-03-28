@@ -15,13 +15,13 @@ CREATE TABLE IF NOT EXISTS contents (
   location_lng DOUBLE PRECISION NULL,
   place_name TEXT NULL,
   place_id TEXT NULL,
-  job_id UUID NULL,
-  job_title TEXT NULL,
+  gig_id UUID NULL,
+  gig_title TEXT NULL,
   currency VARCHAR(10) NULL,
   estimated_price BIGINT NULL,
   accepted_price BIGINT NULL,
-  job_status VARCHAR(50) NULL,
-  bid_count INTEGER NULL,
+  gig_status VARCHAR(50) NULL,
+  quote_count INTEGER NULL,
   urgency VARCHAR(50) NULL,
   location_name TEXT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS contents (
   search_document tsvector GENERATED ALWAYS AS (
     setweight(to_tsvector('simple', COALESCE(caption, '')), 'A') ||
     setweight(to_tsvector('simple', array_to_string(hashtags, ' ')), 'A') ||
-    setweight(to_tsvector('simple', COALESCE(job_title, '')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(gig_title, '')), 'A') ||
     setweight(to_tsvector('simple', COALESCE(location_name, '')), 'B') ||
     setweight(to_tsvector('simple', COALESCE(place_name, '')), 'B')
   ) STORED

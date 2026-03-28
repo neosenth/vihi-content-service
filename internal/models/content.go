@@ -24,13 +24,13 @@ type Content struct {
 	LocationLng      *float64       `db:"location_lng"`
 	PlaceName        *string        `db:"place_name"`
 	PlaceID          *string        `db:"place_id"`
-	JobID            *string        `db:"job_id"`
-	JobTitle         *string        `db:"job_title"`
+	GigID            *string        `db:"gig_id"`
+	GigTitle         *string        `db:"gig_title"`
 	Currency         *string        `db:"currency"`
 	EstimatedPrice   *int64         `db:"estimated_price"`
 	AcceptedPrice    *int64         `db:"accepted_price"`
-	JobStatus        *string        `db:"job_status"`
-	BidCount         *int32         `db:"bid_count"`
+	GigStatus        *string        `db:"gig_status"`
+	QuoteCount         *int32         `db:"quote_count"`
 	Urgency          *string        `db:"urgency"`
 	LocationName     *string        `db:"location_name"`
 	CreatedAt        time.Time      `db:"created_at"`

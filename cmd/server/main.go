@@ -41,7 +41,7 @@ func main() {
 
 	repo := repository.NewContentRepository(db)
 	outboxRepo := repository.NewContentOutboxRepository(db)
-	jobClient := client.NewJobClient(cfg.JobService.BaseURL, 5*time.Second)
+	gigClient := client.NewGigClient(cfg.GigService.BaseURL, 5*time.Second)
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, cfg.UserService.Timeout)
 	publisher, err := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
 	if err != nil {
@@ -51,7 +51,7 @@ func main() {
 	dispatcher := service.NewContentOutboxDispatcher(outboxRepo, publisher)
 	dispatcher.Start()
 	defer dispatcher.Stop()
-	svc := service.NewContentService(repo, outboxRepo, jobClient, userClient)
+	svc := service.NewContentService(repo, outboxRepo, gigClient, userClient)
 	h := handler.NewHandler(svc)
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),

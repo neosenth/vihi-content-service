@@ -13,7 +13,7 @@ const (
 	ContentEventArchived           = "content.archived"
 	ContentEventTombstoned         = "content.tombstoned"
 	ContentEventHeroMediaChanged   = "content.hero_media_changed"
-	ContentEventJobExtensionUpdate = "content.job_extension_updated"
+	ContentEventGigExtensionUpdate = "content.gig_extension_updated"
 )
 
 const (
@@ -35,8 +35,8 @@ type ContentLifecyclePayload struct {
 	ThumbnailURL     string  `json:"thumbnail_url,omitempty"`
 	ProcessingStatus string  `json:"processing_status,omitempty"`
 	Caption          string  `json:"caption,omitempty"`
-	JobID            *string `json:"job_id,omitempty"`
-	JobStatus        *string `json:"job_status,omitempty"`
+	GigID            *string `json:"gig_id,omitempty"`
+	GigStatus        *string `json:"gig_status,omitempty"`
 	UpdatedAtUnixMs  int64   `json:"updated_at_unix_ms"`
 }
 
