@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -74,13 +76,20 @@ func main() {
 		_, _ = w.Write([]byte("OK"))
 	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
-		if err := db.PingContext(r.Context()); err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte("database not ready"))
-			return
+		checks := []readinessCheck{
+			readyCheck("database", pingReady(r.Context(), db.PingContext)),
 		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("Ready"))
+		if strings.TrimSpace(cfg.GigService.BaseURL) != "" {
+			checks = append(checks, readyCheck("gig-service", func() error {
+				return checkHTTPDependency(r.Context(), cfg.GigService.BaseURL)
+			}))
+		}
+		if strings.TrimSpace(cfg.UserService.BaseURL) != "" {
+			checks = append(checks, readyCheck("user-service", func() error {
+				return checkHTTPDependency(r.Context(), cfg.UserService.BaseURL)
+			}))
+		}
+		writeReadiness(w, checks)
 	})
 
 	server := &http.Server{
@@ -108,4 +117,62 @@ func main() {
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+type readinessCheck struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type readinessResponse struct {
+	Status string           `json:"status"`
+	Checks []readinessCheck `json:"checks"`
+}
+
+func readyCheck(name string, fn func() error) readinessCheck {
+	if err := fn(); err != nil {
+		return readinessCheck{Name: name, Status: "fail", Detail: err.Error()}
+	}
+	return readinessCheck{Name: name, Status: "ok"}
+}
+
+func pingReady(ctx context.Context, fn func(context.Context) error) func() error {
+	return func() error {
+		readyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		return fn(readyCtx)
+	}
+}
+
+func checkHTTPDependency(ctx context.Context, baseURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/health", nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func writeReadiness(w http.ResponseWriter, checks []readinessCheck) {
+	status := http.StatusOK
+	body := readinessResponse{Status: "ok", Checks: checks}
+	for _, check := range checks {
+		if check.Status != "ok" {
+			status = http.StatusServiceUnavailable
+			body.Status = "fail"
+			break
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
