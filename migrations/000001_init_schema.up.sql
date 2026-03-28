@@ -28,14 +28,27 @@ CREATE TABLE IF NOT EXISTS contents (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   archived_at TIMESTAMPTZ NULL,
   tombstoned_at TIMESTAMPTZ NULL,
-  search_document tsvector GENERATED ALWAYS AS (
-    setweight(to_tsvector('simple', COALESCE(caption, '')), 'A') ||
-    setweight(to_tsvector('simple', array_to_string(hashtags, ' ')), 'A') ||
-    setweight(to_tsvector('simple', COALESCE(gig_title, '')), 'A') ||
-    setweight(to_tsvector('simple', COALESCE(location_name, '')), 'B') ||
-    setweight(to_tsvector('simple', COALESCE(place_name, '')), 'B')
-  ) STORED
+  search_document tsvector NOT NULL DEFAULT ''::tsvector
 );
+
+CREATE OR REPLACE FUNCTION contents_search_document_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_document :=
+    setweight(to_tsvector('simple', COALESCE(NEW.caption, '')), 'A') ||
+    setweight(to_tsvector('simple', array_to_string(NEW.hashtags, ' ')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(NEW.gig_title, '')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(NEW.location_name, '')), 'B') ||
+    setweight(to_tsvector('simple', COALESCE(NEW.place_name, '')), 'B');
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_contents_search_document ON contents;
+CREATE TRIGGER trg_contents_search_document
+BEFORE INSERT OR UPDATE OF caption, hashtags, gig_title, location_name, place_name
+ON contents
+FOR EACH ROW
+EXECUTE FUNCTION contents_search_document_update();
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_contents_hero_media_asset_id
   ON contents(hero_media_asset_id)
