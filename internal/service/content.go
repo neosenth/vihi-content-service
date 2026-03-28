@@ -51,6 +51,74 @@ func (s *ContentService) GetContent(ctx context.Context, contentID string) (*mod
 	return item, nil
 }
 
+func (s *ContentService) BatchGetNotificationContentViews(
+	ctx context.Context,
+	requestingUserID string,
+	contentIDs []string,
+) ([]*contentv1.NotificationContentView, error) {
+	items, err := s.repo.BatchGetByIDs(ctx, contentIDs)
+	if err != nil {
+		return nil, err
+	}
+	return notificationContentViewsForRequester(requestingUserID, contentIDs, items), nil
+}
+
+func notificationContentViewsForRequester(
+	requestingUserID string,
+	contentIDs []string,
+	items []*models.Content,
+) []*contentv1.NotificationContentView {
+	requestingUserID = strings.TrimSpace(requestingUserID)
+	if len(contentIDs) == 0 || len(items) == 0 {
+		return nil
+	}
+
+	byID := make(map[string]*models.Content, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		contentID := strings.TrimSpace(item.ContentID)
+		if contentID == "" {
+			continue
+		}
+		if _, exists := byID[contentID]; exists {
+			continue
+		}
+		byID[contentID] = item
+	}
+
+	views := make([]*contentv1.NotificationContentView, 0, len(items))
+	seen := make(map[string]struct{}, len(contentIDs))
+	for _, rawID := range contentIDs {
+		contentID := strings.TrimSpace(rawID)
+		if contentID == "" {
+			continue
+		}
+		if _, ok := seen[contentID]; ok {
+			continue
+		}
+		item := byID[contentID]
+		if item == nil {
+			continue
+		}
+		thumbnailURL := strings.TrimSpace(item.ThumbnailURL)
+		if thumbnailURL == "" {
+			continue
+		}
+		isOwner := requestingUserID != "" && requestingUserID == strings.TrimSpace(item.CreatorID)
+		if !isOwner && (item.State != "live" || item.Visibility != "public") {
+			continue
+		}
+		seen[contentID] = struct{}{}
+		views = append(views, &contentv1.NotificationContentView{
+			ContentId:    contentID,
+			ThumbnailUrl: thumbnailURL,
+		})
+	}
+	return views
+}
+
 func (s *ContentService) IsBlocked(ctx context.Context, requesterID, creatorID string) (bool, error) {
 	if s.userClient == nil || strings.TrimSpace(requesterID) == "" || strings.TrimSpace(creatorID) == "" || requesterID == creatorID {
 		return false, nil
@@ -213,7 +281,7 @@ func (s *ContentService) AttachGigExtension(ctx context.Context, msg *contentv1.
 		EstimatedPrice: &estimatedPrice,
 		AcceptedPrice:  &acceptedPrice,
 		GigStatus:      stringPtr(gig.GetGigStatus()),
-		QuoteCount:       &quoteCount,
+		QuoteCount:     &quoteCount,
 		Urgency:        stringPtr(gig.GetUrgency()),
 		LocationName:   stringPtr(gig.GetLocationName()),
 	}

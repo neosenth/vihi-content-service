@@ -60,6 +60,20 @@ func (h *Handler) GetContent(ctx context.Context, req *connect.Request[contentv1
 	return connect.NewResponse(&contentv1.GetContentResponse{Content: modelToProto(item)}), nil
 }
 
+func (h *Handler) BatchGetNotificationContentViews(
+	ctx context.Context,
+	req *connect.Request[contentv1.BatchGetNotificationContentViewsRequest],
+) (*connect.Response[contentv1.BatchGetNotificationContentViewsResponse], error) {
+	requestingUserID := middleware.MustGetUserID(ctx)
+	items, err := h.svc.BatchGetNotificationContentViews(ctx, requestingUserID, req.Msg.GetContentIds())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&contentv1.BatchGetNotificationContentViewsResponse{
+		Items: items,
+	}), nil
+}
+
 func (h *Handler) CreateContentDraft(ctx context.Context, req *connect.Request[contentv1.CreateContentDraftRequest]) (*connect.Response[contentv1.CreateContentDraftResponse], error) {
 	creatorID := middleware.MustGetUserID(ctx)
 	if creatorID == "" {
@@ -327,7 +341,7 @@ func modelToProto(item *models.Content) *contentv1.Content {
 			EstimatedPrice: derefInt64(item.EstimatedPrice),
 			AcceptedPrice:  derefInt64(item.AcceptedPrice),
 			GigStatus:      deref(item.GigStatus),
-			QuoteCount:       derefInt32(item.QuoteCount),
+			QuoteCount:     derefInt32(item.QuoteCount),
 			Urgency:        deref(item.Urgency),
 			LocationName:   deref(item.LocationName),
 		}

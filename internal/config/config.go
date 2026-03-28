@@ -61,8 +61,9 @@ func Load() (*Config, error) {
 			Port:        getenvInt("SERVICE_PORT", 8016),
 			ServiceName: getenv("SERVICE_NAME", "content-service"),
 			PublicEndpoints: map[string]bool{
-				"/content.v1.ContentService/GetContent":         true,
-				"/content.v1.ContentService/ListCreatorContent": true,
+				"/content.v1.ContentService/GetContent":                       true,
+				"/content.v1.ContentService/ListCreatorContent":               true,
+				"/content.v1.ContentService/BatchGetNotificationContentViews": true,
 			},
 			InternalEndpoints: map[string]bool{
 				"/content.v1.InternalContentService/UpsertHeroMedia":                     true,
