@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -205,7 +207,7 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
 	item, err := s.repo.GetByID(ctx, contentID)
 	if err != nil {
-		return nil, err
+		return nil, normalizeContentLookupError(err)
 	}
 	if item.CreatorID != creatorID {
 		return nil, newPolicyError("not_owner", "only the creator can publish this content")
@@ -229,7 +231,7 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 	defer tx.Rollback()
 	published, err := s.repo.PublishTx(ctx, tx, contentID, creatorID)
 	if err != nil {
-		return nil, err
+		return nil, normalizeContentLookupError(err)
 	}
 	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventPublished, published); err != nil {
 		return nil, err
@@ -393,6 +395,16 @@ func (s *ContentService) ArchiveContent(ctx context.Context, contentID, actorID 
 		return nil, fmt.Errorf("commit archive content tx: %w", err)
 	}
 	return archived, nil
+}
+
+func normalizeContentLookupError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return newPolicyError("not_found", "content not found")
+	}
+	return err
 }
 
 func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, eventType string, item *models.Content) error {

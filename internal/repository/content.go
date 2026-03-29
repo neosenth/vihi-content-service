@@ -217,8 +217,10 @@ func (r *ContentRepository) Publish(ctx context.Context, contentID, creatorID st
 	var out models.Content
 	if err := r.db.GetContext(ctx, &out, fmt.Sprintf(`
 UPDATE contents
-SET state = 'live', updated_at = NOW()
-WHERE content_id = $1 AND creator_id = $2 AND state = 'draft'
+SET
+  state = CASE WHEN state = 'draft' THEN 'live' ELSE state END,
+  updated_at = CASE WHEN state = 'draft' THEN NOW() ELSE updated_at END
+WHERE content_id = $1 AND creator_id = $2 AND state IN ('draft', 'live')
 RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
 		return nil, err
 	}
@@ -229,8 +231,10 @@ func (r *ContentRepository) PublishTx(ctx context.Context, tx *sqlx.Tx, contentI
 	var out models.Content
 	if err := tx.GetContext(ctx, &out, fmt.Sprintf(`
 UPDATE contents
-SET state = 'live', updated_at = NOW()
-WHERE content_id = $1 AND creator_id = $2 AND state = 'draft'
+SET
+  state = CASE WHEN state = 'draft' THEN 'live' ELSE state END,
+  updated_at = CASE WHEN state = 'draft' THEN NOW() ELSE updated_at END
+WHERE content_id = $1 AND creator_id = $2 AND state IN ('draft', 'live')
 RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
 		return nil, err
 	}

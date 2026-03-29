@@ -36,6 +36,9 @@ func toContentMutationError(err error) error {
 		if policyErr.ReasonCode == "not_owner" {
 			return connect.NewError(connect.CodePermissionDenied, err)
 		}
+		if policyErr.ReasonCode == "not_found" {
+			return connect.NewError(connect.CodeNotFound, err)
+		}
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
