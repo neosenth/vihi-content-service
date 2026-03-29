@@ -79,16 +79,6 @@ func main() {
 		checks := []readinessCheck{
 			readyCheck("database", pingReady(r.Context(), db.PingContext)),
 		}
-		if strings.TrimSpace(cfg.GigService.BaseURL) != "" {
-			checks = append(checks, readyCheck("gig-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.GigService.BaseURL)
-			}))
-		}
-		if strings.TrimSpace(cfg.UserService.BaseURL) != "" {
-			checks = append(checks, readyCheck("user-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.UserService.BaseURL)
-			}))
-		}
 		writeReadiness(w, checks)
 	})
 
