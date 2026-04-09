@@ -11,6 +11,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 )
@@ -284,7 +285,7 @@ func (s *ContentService) AttachGigExtension(ctx context.Context, msg *contentv1.
 		AcceptedPrice:  &acceptedPrice,
 		GigStatus:      stringPtr(gig.GetGigStatus()),
 		QuoteCount:     &quoteCount,
-		Urgency:        stringPtr(gig.GetUrgency()),
+		Urgency:        stringPtr(gigUrgencyToStorage(gig.GetUrgency())),
 		LocationName:   stringPtr(gig.GetLocationName()),
 	}
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
@@ -484,6 +485,19 @@ func stringPtr(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+func gigUrgencyToStorage(value gigv1.GigUrgency) string {
+	switch value {
+	case gigv1.GigUrgency_GIG_URGENCY_REGULAR:
+		return "regular"
+	case gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY:
+		return "high_priority"
+	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
+		return "urgent"
+	default:
+		return ""
+	}
 }
 
 func sanitizeHashtags(values []string) pq.StringArray {

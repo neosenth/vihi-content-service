@@ -12,6 +12,7 @@ import (
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 )
 
 const (
@@ -345,7 +346,7 @@ func modelToProto(item *models.Content) *contentv1.Content {
 			AcceptedPrice:  derefInt64(item.AcceptedPrice),
 			GigStatus:      deref(item.GigStatus),
 			QuoteCount:     derefInt32(item.QuoteCount),
-			Urgency:        deref(item.Urgency),
+			Urgency:        storageUrgencyToProto(deref(item.Urgency)),
 			LocationName:   deref(item.LocationName),
 		}
 		resp.Gig = gig
@@ -412,6 +413,19 @@ func derefFloat64(value *float64) float64 {
 		return 0
 	}
 	return *value
+}
+
+func storageUrgencyToProto(value string) gigv1.GigUrgency {
+	switch value {
+	case "regular":
+		return gigv1.GigUrgency_GIG_URGENCY_REGULAR
+	case "high_priority":
+		return gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY
+	case "urgent":
+		return gigv1.GigUrgency_GIG_URGENCY_URGENT
+	default:
+		return gigv1.GigUrgency_GIG_URGENCY_UNSPECIFIED
+	}
 }
 
 func paginationResponse(page, pageSize int, total int64) *commonv1.PaginationResponse {
