@@ -12,8 +12,16 @@ import (
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
+)
+
+const (
+	maxContentCaptionLength = 5000
+	maxContentHashtagCount  = 20
+	maxContentHashtagLength = 50
+	maxContentMentionCount  = 20
 )
 
 type ContentService struct {
@@ -130,15 +138,27 @@ func (s *ContentService) IsBlocked(ctx context.Context, requesterID, creatorID s
 }
 
 func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID string, msg *contentv1.CreateContentDraftRequest) (*models.Content, error) {
+	hashtags, err := sanitizeHashtags(msg.GetHashtags())
+	if err != nil {
+		return nil, err
+	}
+	mentions, err := sanitizeMentions(msg.GetMentions())
+	if err != nil {
+		return nil, err
+	}
+	caption := strings.TrimSpace(msg.GetCaption())
+	if len(caption) > maxContentCaptionLength {
+		return nil, newPolicyError("invalid_content", "caption is too long")
+	}
 	item := &models.Content{
 		ContentID:   models.NewContentID(),
 		CreatorID:   creatorID,
 		ContentType: contentTypeFromProto(msg.GetContentType()),
 		State:       "draft",
 		Visibility:  contentVisibilityFromProto(msg.GetVisibility()),
-		Caption:     strings.TrimSpace(msg.GetCaption()),
-		Hashtags:    sanitizeHashtags(msg.GetHashtags()),
-		Mentions:    sanitizeMentions(msg.GetMentions()),
+		Caption:     caption,
+		Hashtags:    hashtags,
+		Mentions:    mentions,
 	}
 	applyLocation(item, msg.GetLocation())
 	return s.repo.CreateDraft(ctx, item)
@@ -175,14 +195,26 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 	if existing.State != "draft" && existing.State != "live" {
 		return nil, newPolicyError("content_terminal", "content is not editable in its current state")
 	}
+	hashtags, err := sanitizeHashtags(msg.GetHashtags())
+	if err != nil {
+		return nil, err
+	}
+	mentions, err := sanitizeMentions(msg.GetMentions())
+	if err != nil {
+		return nil, err
+	}
+	caption := strings.TrimSpace(msg.GetCaption())
+	if len(caption) > maxContentCaptionLength {
+		return nil, newPolicyError("invalid_content", "caption is too long")
+	}
 
 	item := &models.Content{
 		ContentID:  msg.GetContentId(),
 		CreatorID:  creatorID,
 		Visibility: visibilityFromOptionalProto(msg.Visibility),
-		Caption:    strings.TrimSpace(msg.GetCaption()),
-		Hashtags:   sanitizeHashtags(msg.GetHashtags()),
-		Mentions:   sanitizeMentions(msg.GetMentions()),
+		Caption:    caption,
+		Hashtags:   hashtags,
+		Mentions:   mentions,
 	}
 	if !msg.GetClearLocation() {
 		applyLocation(item, msg.GetLocation())
@@ -500,9 +532,9 @@ func gigUrgencyToStorage(value gigv1.GigUrgency) string {
 	}
 }
 
-func sanitizeHashtags(values []string) pq.StringArray {
+func sanitizeHashtags(values []string) (pq.StringArray, error) {
 	if len(values) == 0 {
-		return pq.StringArray{}
+		return pq.StringArray{}, nil
 	}
 	seen := make(map[string]struct{}, len(values))
 	out := make(pq.StringArray, 0, len(values))
@@ -515,47 +547,62 @@ func sanitizeHashtags(values []string) pq.StringArray {
 		if _, ok := seen[tag]; ok {
 			continue
 		}
+		if len(tag) > maxContentHashtagLength {
+			return nil, newPolicyError("invalid_hashtag", "hashtag is too long")
+		}
 		seen[tag] = struct{}{}
 		out = append(out, tag)
+		if len(out) > maxContentHashtagCount {
+			return nil, newPolicyError("invalid_hashtag", "too many hashtags")
+		}
 	}
-	return out
+	return out, nil
 }
 
-func sanitizeMentions(values []string) pq.StringArray {
+func sanitizeMentions(values []string) (pq.StringArray, error) {
 	if len(values) == 0 {
-		return pq.StringArray{}
+		return pq.StringArray{}, nil
 	}
 	seen := make(map[string]struct{}, len(values))
 	out := make(pq.StringArray, 0, len(values))
 	for _, value := range values {
-		mention := strings.TrimSpace(strings.TrimPrefix(value, "@"))
+		mention := strings.TrimSpace(value)
 		if mention == "" {
 			continue
 		}
-		mention = strings.ToLower(mention)
+		parsed, err := uuid.Parse(mention)
+		if err != nil {
+			return nil, newPolicyError("invalid_mentions", "mentions must be canonical user IDs")
+		}
+		mention = parsed.String()
 		if _, ok := seen[mention]; ok {
 			continue
 		}
 		seen[mention] = struct{}{}
 		out = append(out, mention)
+		if len(out) > maxContentMentionCount {
+			return nil, newPolicyError("invalid_mentions", "too many mentions")
+		}
 	}
-	return out
+	return out, nil
 }
 
 func applyLocation(item *models.Content, location *contentv1.ContentLocation) {
 	if item == nil || location == nil {
 		return
 	}
-	if location.GetLatitude() != 0 || location.GetLongitude() != 0 {
+	placeName := strings.TrimSpace(location.GetPlaceName())
+	placeID := strings.TrimSpace(location.GetPlaceId())
+	if location.GetLatitude() != 0 || location.GetLongitude() != 0 || placeName != "" || placeID != "" {
 		lat := location.GetLatitude()
 		lng := location.GetLongitude()
 		item.LocationLat = &lat
 		item.LocationLng = &lng
 	}
-	if placeName := strings.TrimSpace(location.GetPlaceName()); placeName != "" {
+	if placeName != "" {
 		item.PlaceName = &placeName
 	}
-	if placeID := strings.TrimSpace(location.GetPlaceId()); placeID != "" {
+	if placeID != "" {
 		item.PlaceID = &placeID
 	}
 }

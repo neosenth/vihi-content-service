@@ -85,7 +85,7 @@ func (h *Handler) CreateContentDraft(ctx context.Context, req *connect.Request[c
 	}
 	item, err := h.svc.CreateContentDraft(ctx, creatorID, req.Msg)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, toContentMutationError(err)
 	}
 	return connect.NewResponse(&contentv1.CreateContentDraftResponse{Content: modelToProto(item)}), nil
 }
