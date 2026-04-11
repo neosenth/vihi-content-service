@@ -159,8 +159,14 @@ SET
   caption = :caption,
   hashtags = :hashtags,
   mentions = :mentions,
-  location_lat = CASE WHEN :clear_location THEN NULL ELSE :location_lat END,
-  location_lng = CASE WHEN :clear_location THEN NULL ELSE :location_lng END,
+  location_lat = CASE
+    WHEN :clear_location THEN NULL
+    ELSE CAST(:location_lat AS double precision)
+  END,
+  location_lng = CASE
+    WHEN :clear_location THEN NULL
+    ELSE CAST(:location_lng AS double precision)
+  END,
   place_name = CASE WHEN :clear_location THEN NULL ELSE :place_name END,
   place_id = CASE WHEN :clear_location THEN NULL ELSE :place_id END,
   updated_at = NOW()
@@ -190,8 +196,14 @@ SET
   caption = :caption,
   hashtags = :hashtags,
   mentions = :mentions,
-  location_lat = CASE WHEN :clear_location THEN NULL ELSE :location_lat END,
-  location_lng = CASE WHEN :clear_location THEN NULL ELSE :location_lng END,
+  location_lat = CASE
+    WHEN :clear_location THEN NULL
+    ELSE CAST(:location_lat AS double precision)
+  END,
+  location_lng = CASE
+    WHEN :clear_location THEN NULL
+    ELSE CAST(:location_lng AS double precision)
+  END,
   place_name = CASE WHEN :clear_location THEN NULL ELSE :place_name END,
   place_id = CASE WHEN :clear_location THEN NULL ELSE :place_id END,
   updated_at = NOW()
