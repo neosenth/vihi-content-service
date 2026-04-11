@@ -272,7 +272,7 @@ func (h *Handler) GetContentsByLocation(ctx context.Context, req *connect.Reques
 }
 
 func (h *Handler) SearchHashtags(ctx context.Context, req *connect.Request[contentv1.SearchHashtagsRequest]) (*connect.Response[contentv1.SearchHashtagsResponse], error) {
-	items, err := h.svc.SearchHashtags(ctx, req.Msg.GetQuery(), int(req.Msg.GetLimit()))
+	items, total, err := h.svc.SearchHashtags(ctx, req.Msg.GetQuery(), int(req.Msg.GetLimit()))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -286,7 +286,10 @@ func (h *Handler) SearchHashtags(ctx context.Context, req *connect.Request[conte
 			UseCount: item.UseCount,
 		})
 	}
-	return connect.NewResponse(&contentv1.SearchHashtagsResponse{Hashtags: out}), nil
+	return connect.NewResponse(&contentv1.SearchHashtagsResponse{
+		Hashtags:   out,
+		TotalCount: total,
+	}), nil
 }
 
 func (h *Handler) CanArchiveContent(ctx context.Context, req *connect.Request[contentv1.CanArchiveContentRequest]) (*connect.Response[contentv1.CanArchiveContentResponse], error) {

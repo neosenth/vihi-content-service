@@ -368,14 +368,28 @@ LIMIT $4 OFFSET $5`, contentSelectColumns, where)
 	return items, total, nil
 }
 
-func (r *ContentRepository) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, error) {
+func (r *ContentRepository) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, int64, error) {
 	query = strings.TrimSpace(strings.TrimPrefix(query, "#"))
 	if query == "" {
-		return []*models.HashtagCount{}, nil
+		return []*models.HashtagCount{}, 0, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
+
+	const countSQL = `
+SELECT COUNT(DISTINCT lower(tag))
+FROM contents c,
+LATERAL unnest(c.hashtags) AS tag
+WHERE c.state = 'live'
+  AND c.visibility = 'public'
+  AND lower(tag) LIKE lower($1) || '%'`
+
+	var total int64
+	if err := r.db.GetContext(ctx, &total, countSQL, query); err != nil {
+		return nil, 0, err
+	}
+
 	items := []*models.HashtagCount{}
 	searchSQL := `
 SELECT lower(tag) AS name, COUNT(*) AS use_count
@@ -388,9 +402,9 @@ GROUP BY lower(tag)
 ORDER BY use_count DESC, name ASC
 LIMIT $2`
 	if err := r.db.SelectContext(ctx, &items, searchSQL, query, limit); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return items, nil
+	return items, total, nil
 }
 
 func (r *ContentRepository) Archive(ctx context.Context, contentID string) (*models.Content, error) {

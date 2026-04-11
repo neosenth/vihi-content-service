@@ -379,7 +379,7 @@ func (s *ContentService) GetContentsByLocation(ctx context.Context, lat, lng, ra
 	return s.repo.ListByLocation(ctx, lat, lng, radiusKm, pageSize, offset)
 }
 
-func (s *ContentService) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, error) {
+func (s *ContentService) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, int64, error) {
 	return s.repo.SearchHashtags(ctx, query, limit)
 }
 
