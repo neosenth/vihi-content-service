@@ -25,14 +25,21 @@ func TestPublishContentPublishesDraftContent(t *testing.T) {
 		WillReturnRows(contentRowForTest("content-1", "creator-1", "draft"))
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`
-UPDATE contents
-SET
+	UPDATE contents
+	SET
   state = CASE WHEN state = 'draft' THEN 'live' ELSE state END,
   updated_at = CASE WHEN state = 'draft' THEN NOW() ELSE updated_at END
 WHERE content_id = $1 AND creator_id = $2 AND state IN ('draft', 'live')
 RETURNING `+contentSelectColumnsForTest)).
 		WithArgs("content-1", "creator-1").
 		WillReturnRows(contentRowForTest("content-1", "creator-1", "live"))
+	mock.ExpectExec(regexp.QuoteMeta(`
+	INSERT INTO content_outbox_events (
+	  id, event_type, content_id, payload, status, attempt_count, available_at, created_at
+	) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+	`)).
+		WithArgs(sqlmock.AnyArg(), "content.published", "content-1", sqlmock.AnyArg(), "pending").
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
 	published, err := svc.PublishContent(
@@ -60,17 +67,6 @@ func TestPublishContentAllowsAlreadyLiveContent(t *testing.T) {
 	)).
 		WithArgs("content-1").
 		WillReturnRows(contentRowForTest("content-1", "creator-1", "live"))
-	mock.ExpectBegin()
-	mock.ExpectQuery(regexp.QuoteMeta(`
-UPDATE contents
-SET
-  state = CASE WHEN state = 'draft' THEN 'live' ELSE state END,
-  updated_at = CASE WHEN state = 'draft' THEN NOW() ELSE updated_at END
-WHERE content_id = $1 AND creator_id = $2 AND state IN ('draft', 'live')
-RETURNING `+contentSelectColumnsForTest)).
-		WithArgs("content-1", "creator-1").
-		WillReturnRows(contentRowForTest("content-1", "creator-1", "live"))
-	mock.ExpectCommit()
 
 	published, err := svc.PublishContent(
 		context.Background(),
@@ -134,7 +130,8 @@ func newPublishContentTestService(
 
 	sqlxDB := sqlx.NewDb(db, "sqlmock")
 	repo := repository.NewContentRepository(sqlxDB)
-	svc := NewContentService(repo, nil, nil, nil)
+	outboxRepo := repository.NewContentOutboxRepository(sqlxDB)
+	svc := NewContentService(repo, outboxRepo, nil, nil)
 
 	cleanup := func() {
 		_ = sqlxDB.Close()

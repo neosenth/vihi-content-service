@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
@@ -245,6 +246,13 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 	if item.CreatorID != creatorID {
 		return nil, newPolicyError("not_owner", "only the creator can publish this content")
 	}
+	if item.State == "archived" || item.State == "tombstoned" {
+		return nil, newPolicyError("content_terminal", "content is not publishable in its current state")
+	}
+	if item.State == "live" {
+		log.Printf("Content: publish skipped for already-live content_id=%s creator_id=%s", contentID, creatorID)
+		return item, nil
+	}
 	if strings.TrimSpace(item.HeroMediaAssetID) == "" {
 		return nil, newPolicyError("hero_media_required", "hero media is required before publishing")
 	}
@@ -253,9 +261,6 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 	}
 	if !strings.EqualFold(strings.TrimSpace(item.ProcessingStatus), "ready") {
 		return nil, newPolicyError("hero_media_processing", "hero media processing is not complete yet")
-	}
-	if item.State == "archived" || item.State == "tombstoned" {
-		return nil, newPolicyError("content_terminal", "content is not publishable in its current state")
 	}
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
 	if err != nil {
