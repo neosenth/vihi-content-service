@@ -11,9 +11,10 @@ import (
 )
 
 type Publisher struct {
-	nc      *nats.Conn
-	js      nats.JetStreamContext
-	subject string
+	nc                  *nats.Conn
+	js                  nats.JetStreamContext
+	lifecycleSubject    string
+	localizationSubject string
 }
 
 type CloudEventEnvelope struct {
@@ -25,8 +26,8 @@ type CloudEventEnvelope struct {
 	Data        json.RawMessage `json:"data"`
 }
 
-func NewPublisher(servers []string, authToken, subject string) (*Publisher, error) {
-	if len(servers) == 0 || strings.TrimSpace(subject) == "" || strings.TrimSpace(authToken) == "" {
+func NewPublisher(servers []string, authToken, lifecycleSubject, localizationSubject string) (*Publisher, error) {
+	if len(servers) == 0 || strings.TrimSpace(authToken) == "" {
 		return &Publisher{}, nil
 	}
 	nc, err := nats.Connect(strings.Join(servers, ","), nats.Token(authToken), nats.Name("vihi-content-service-publisher"))
@@ -38,11 +39,11 @@ func NewPublisher(servers []string, authToken, subject string) (*Publisher, erro
 		nc.Close()
 		return nil, fmt.Errorf("jetstream context: %w", err)
 	}
-	return &Publisher{nc: nc, js: js, subject: subject}, nil
+	return &Publisher{nc: nc, js: js, lifecycleSubject: lifecycleSubject, localizationSubject: localizationSubject}, nil
 }
 
 func (p *Publisher) Enabled() bool {
-	return p != nil && p.js != nil && strings.TrimSpace(p.subject) != ""
+	return p != nil && p.js != nil && (strings.TrimSpace(p.lifecycleSubject) != "" || strings.TrimSpace(p.localizationSubject) != "")
 }
 
 func (p *Publisher) Close() error {
@@ -70,7 +71,7 @@ func (p *Publisher) PublishLifecycleEvent(ctx context.Context, eventID, eventTyp
 		return fmt.Errorf("marshal content cloudevent: %w", err)
 	}
 	msg := &nats.Msg{
-		Subject: p.subject,
+		Subject: p.subjectFor(eventType),
 		Data:    body,
 		Header: nats.Header{
 			"Nats-Msg-Id": []string{eventID},
@@ -80,4 +81,11 @@ func (p *Publisher) PublishLifecycleEvent(ctx context.Context, eventID, eventTyp
 		return fmt.Errorf("publish content lifecycle event: %w", err)
 	}
 	return nil
+}
+
+func (p *Publisher) subjectFor(eventType string) string {
+	if strings.HasPrefix(eventType, "vihi.localization.") && strings.TrimSpace(p.localizationSubject) != "" {
+		return p.localizationSubject
+	}
+	return p.lifecycleSubject
 }

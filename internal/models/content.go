@@ -16,7 +16,8 @@ type Content struct {
 	HeroMediaAssetID string         `db:"hero_media_asset_id"`
 	HLSURL           string         `db:"hls_url"`
 	ThumbnailURL     string         `db:"thumbnail_url"`
-	Caption          string         `db:"caption"`
+	BodyText         string         `db:"body_text"`
+	BodyLocale       string         `db:"body_locale"`
 	ProcessingStatus string         `db:"processing_status"`
 	Hashtags         pq.StringArray `db:"hashtags"`
 	Mentions         pq.StringArray `db:"mentions"`
@@ -30,7 +31,7 @@ type Content struct {
 	EstimatedPrice   *int64         `db:"estimated_price"`
 	AcceptedPrice    *int64         `db:"accepted_price"`
 	GigStatus        *string        `db:"gig_status"`
-	QuoteCount         *int32         `db:"quote_count"`
+	QuoteCount       *int32         `db:"quote_count"`
 	Urgency          *string        `db:"urgency"`
 	LocationName     *string        `db:"location_name"`
 	CreatedAt        time.Time      `db:"created_at"`

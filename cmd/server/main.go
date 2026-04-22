@@ -45,7 +45,8 @@ func main() {
 	outboxRepo := repository.NewContentOutboxRepository(db)
 	gigClient := client.NewGigClient(cfg.GigService.BaseURL, 5*time.Second)
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, cfg.UserService.Timeout)
-	publisher, err := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents)
+	localizationClient := client.NewLocalizationClient(cfg.LocalizationService.BaseURL, cfg.LocalizationService.Timeout)
+	publisher, err := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents, cfg.NATS.SubjectLocalizationUpsert)
 	if err != nil {
 		log.Fatalf("create content event publisher: %v", err)
 	}
@@ -54,7 +55,7 @@ func main() {
 	dispatcher.Start()
 	defer dispatcher.Stop()
 	svc := service.NewContentService(repo, outboxRepo, gigClient, userClient)
-	h := handler.NewHandler(svc)
+	h := handler.NewHandler(svc, localizationClient)
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),
 	)

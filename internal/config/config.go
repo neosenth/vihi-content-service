@@ -9,11 +9,12 @@ import (
 )
 
 type Config struct {
-	Service     ServiceConfig
-	Database    DatabaseConfig
-	NATS        NATSConfig
-	GigService  GigServiceConfig
-	UserService UserServiceConfig
+	Service             ServiceConfig
+	Database            DatabaseConfig
+	NATS                NATSConfig
+	GigService          GigServiceConfig
+	UserService         UserServiceConfig
+	LocalizationService LocalizationServiceConfig
 }
 
 type ServiceConfig struct {
@@ -47,10 +48,16 @@ type UserServiceConfig struct {
 	Timeout time.Duration
 }
 
+type LocalizationServiceConfig struct {
+	BaseURL string
+	Timeout time.Duration
+}
+
 type NATSConfig struct {
-	Servers       []string
-	AuthToken     string
-	SubjectEvents string
+	Servers                   []string
+	AuthToken                 string
+	SubjectEvents             string
+	SubjectLocalizationUpsert string
 }
 
 func Load() (*Config, error) {
@@ -91,9 +98,10 @@ func Load() (*Config, error) {
 			ConnMaxLifetime: getenvDuration("DB_CONN_MAX_LIFETIME", 5*time.Minute),
 		},
 		NATS: NATSConfig{
-			Servers:       getenvSlice("NATS_SERVERS", []string{}),
-			AuthToken:     getenv("NATS_AUTH_TOKEN", ""),
-			SubjectEvents: getenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
+			Servers:                   getenvSlice("NATS_SERVERS", []string{}),
+			AuthToken:                 getenv("NATS_AUTH_TOKEN", ""),
+			SubjectEvents:             getenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
+			SubjectLocalizationUpsert: getenv("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 		},
 		GigService: GigServiceConfig{
 			BaseURL: getenv("GIG_SERVICE_URL", "http://localhost:8011"),
@@ -101,6 +109,10 @@ func Load() (*Config, error) {
 		UserService: UserServiceConfig{
 			BaseURL: getenv("USER_SERVICE_URL", "http://localhost:8001"),
 			Timeout: getenvDuration("USER_SERVICE_TIMEOUT", 5*time.Second),
+		},
+		LocalizationService: LocalizationServiceConfig{
+			BaseURL: getenv("LOCALIZATION_SERVICE_URL", "http://localhost:8021"),
+			Timeout: getenvDuration("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
 		},
 	}
 	return cfg, nil

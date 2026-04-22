@@ -3,9 +3,12 @@ package handler
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 
 	"connectrpc.com/connect"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/service"
@@ -21,11 +24,12 @@ const (
 )
 
 type Handler struct {
-	svc *service.ContentService
+	svc                *service.ContentService
+	localizationClient *client.LocalizationClient
 }
 
-func NewHandler(svc *service.ContentService) *Handler {
-	return &Handler{svc: svc}
+func NewHandler(svc *service.ContentService, localizationClient *client.LocalizationClient) *Handler {
+	return &Handler{svc: svc, localizationClient: localizationClient}
 }
 
 var _ contentv1connect.ContentServiceHandler = (*Handler)(nil)
@@ -61,7 +65,7 @@ func (h *Handler) GetContent(ctx context.Context, req *connect.Request[contentv1
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("content not found"))
 		}
 	}
-	return connect.NewResponse(&contentv1.GetContentResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.GetContentResponse{Content: h.contentToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), item)}), nil
 }
 
 func (h *Handler) BatchGetNotificationContentViews(
@@ -87,7 +91,7 @@ func (h *Handler) CreateContentDraft(ctx context.Context, req *connect.Request[c
 	if err != nil {
 		return nil, toContentMutationError(err)
 	}
-	return connect.NewResponse(&contentv1.CreateContentDraftResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.CreateContentDraftResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) UpdateContent(ctx context.Context, req *connect.Request[contentv1.UpdateContentRequest]) (*connect.Response[contentv1.UpdateContentResponse], error) {
@@ -99,7 +103,7 @@ func (h *Handler) UpdateContent(ctx context.Context, req *connect.Request[conten
 	if err != nil {
 		return nil, toContentMutationError(err)
 	}
-	return connect.NewResponse(&contentv1.UpdateContentResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.UpdateContentResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) PublishContent(ctx context.Context, req *connect.Request[contentv1.PublishContentRequest]) (*connect.Response[contentv1.PublishContentResponse], error) {
@@ -111,7 +115,7 @@ func (h *Handler) PublishContent(ctx context.Context, req *connect.Request[conte
 	if err != nil {
 		return nil, toContentMutationError(err)
 	}
-	return connect.NewResponse(&contentv1.PublishContentResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.PublishContentResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[contentv1.ListCreatorContentRequest]) (*connect.Response[contentv1.ListCreatorContentResponse], error) {
@@ -131,10 +135,7 @@ func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[c
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	respItems := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		respItems = append(respItems, modelToProto(item))
-	}
+	respItems := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.ListCreatorContentResponse{
 		Items:      respItems,
 		Pagination: paginationResponse(page, pageSize, total),
@@ -150,7 +151,7 @@ func (h *Handler) ArchiveContent(ctx context.Context, req *connect.Request[conte
 	if err != nil {
 		return nil, toContentMutationError(err)
 	}
-	return connect.NewResponse(&contentv1.ArchiveContentResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.ArchiveContentResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[contentv1.UpsertHeroMediaRequest]) (*connect.Response[contentv1.UpsertHeroMediaResponse], error) {
@@ -158,7 +159,7 @@ func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[cont
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) AttachGigExtension(ctx context.Context, req *connect.Request[contentv1.AttachGigExtensionRequest]) (*connect.Response[contentv1.AttachGigExtensionResponse], error) {
@@ -166,7 +167,7 @@ func (h *Handler) AttachGigExtension(ctx context.Context, req *connect.Request[c
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	return connect.NewResponse(&contentv1.AttachGigExtensionResponse{Content: modelToProto(item)}), nil
+	return connect.NewResponse(&contentv1.AttachGigExtensionResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
 func (h *Handler) BatchGetContentsByIds(ctx context.Context, req *connect.Request[contentv1.BatchGetContentsByIdsRequest]) (*connect.Response[contentv1.BatchGetContentsByIdsResponse], error) {
@@ -174,10 +175,7 @@ func (h *Handler) BatchGetContentsByIds(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	out := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		out = append(out, modelToProto(item))
-	}
+	out := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.BatchGetContentsByIdsResponse{Items: out}), nil
 }
 
@@ -186,10 +184,7 @@ func (h *Handler) BatchGetContentsByHeroMediaAssetIds(ctx context.Context, req *
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	out := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		out = append(out, modelToProto(item))
-	}
+	out := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.BatchGetContentsByHeroMediaAssetIdsResponse{Items: out}), nil
 }
 
@@ -210,10 +205,7 @@ func (h *Handler) ListCreatorContentInternal(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	respItems := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		respItems = append(respItems, modelToProto(item))
-	}
+	respItems := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.ListCreatorContentInternalResponse{
 		Items:      respItems,
 		Pagination: paginationResponse(page, pageSize, total),
@@ -227,10 +219,7 @@ func (h *Handler) SearchContents(ctx context.Context, req *connect.Request[conte
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	respItems := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		respItems = append(respItems, modelToProto(item))
-	}
+	respItems := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.SearchContentsResponse{
 		Items:      respItems,
 		Pagination: paginationResponse(page, pageSize, total),
@@ -244,10 +233,7 @@ func (h *Handler) GetContentsByHashtag(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	respItems := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		respItems = append(respItems, modelToProto(item))
-	}
+	respItems := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.GetContentsByHashtagResponse{
 		Items:      respItems,
 		Pagination: paginationResponse(page, pageSize, total),
@@ -261,10 +247,7 @@ func (h *Handler) GetContentsByLocation(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	respItems := make([]*contentv1.Content, 0, len(items))
-	for _, item := range items {
-		respItems = append(respItems, modelToProto(item))
-	}
+	respItems := h.contentsToProto(ctx, req.Msg.GetLocaleContext().GetLocale(), items)
 	return connect.NewResponse(&contentv1.GetContentsByLocationResponse{
 		Items:      respItems,
 		Pagination: paginationResponse(page, pageSize, total),
@@ -304,6 +287,58 @@ func (h *Handler) CanArchiveContent(ctx context.Context, req *connect.Request[co
 	}), nil
 }
 
+func (h *Handler) contentToProto(ctx context.Context, locale string, item *models.Content) *contentv1.Content {
+	items := h.contentsToProto(ctx, locale, []*models.Content{item})
+	if len(items) == 0 {
+		return nil
+	}
+	return items[0]
+}
+
+func (h *Handler) contentsToProto(ctx context.Context, locale string, items []*models.Content) []*contentv1.Content {
+	out := make([]*contentv1.Content, 0, len(items))
+	for _, item := range items {
+		out = append(out, modelToProto(item))
+	}
+	h.applyLocalizedText(ctx, locale, out)
+	return out
+}
+
+func (h *Handler) applyLocalizedText(ctx context.Context, locale string, items []*contentv1.Content) {
+	if h.localizationClient == nil || strings.TrimSpace(locale) == "" || len(items) == 0 {
+		return
+	}
+	keys := make([]client.LocalizationResourceKey, 0, len(items))
+	for _, item := range items {
+		if item == nil || item.GetContentId() == "" {
+			continue
+		}
+		keys = append(keys, client.LocalizationResourceKey{
+			ResourceType: "content",
+			ResourceID:   item.GetContentId(),
+			FieldName:    "body",
+		})
+	}
+	resolved, err := h.localizationClient.BatchResolveText(ctx, locale, keys)
+	if err != nil {
+		log.Printf("content localization resolution failed for locale %q: %v", locale, err)
+		return
+	}
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		key := client.LocalizationResourceKey{ResourceType: "content", ResourceID: item.GetContentId(), FieldName: "body"}
+		if text := resolved[key]; hasLocalizedText(text) {
+			item.Body = text
+		}
+	}
+}
+
+func hasLocalizedText(text *commonv1.LocalizedText) bool {
+	return text != nil && (strings.TrimSpace(text.GetSourceText()) != "" || strings.TrimSpace(text.GetDisplayText()) != "")
+}
+
 func modelToProto(item *models.Content) *contentv1.Content {
 	if item == nil {
 		return nil
@@ -320,7 +355,13 @@ func modelToProto(item *models.Content) *contentv1.Content {
 			ThumbnailUrl:     item.ThumbnailURL,
 			ProcessingStatus: item.ProcessingStatus,
 		},
-		Caption:   item.Caption,
+		Body: &commonv1.LocalizedText{
+			SourceLocale:  item.BodyLocale,
+			DisplayLocale: item.BodyLocale,
+			SourceText:    item.BodyText,
+			DisplayText:   item.BodyText,
+			Availability:  commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
+		},
 		CreatedAt: item.CreatedAt.Unix(),
 		UpdatedAt: item.UpdatedAt.Unix(),
 	}
@@ -342,8 +383,12 @@ func modelToProto(item *models.Content) *contentv1.Content {
 	}
 	if item.GigID != nil {
 		gig := &contentv1.GigExtensionSummary{
-			GigId:          *item.GigID,
-			Title:          deref(item.GigTitle),
+			GigId: *item.GigID,
+			Title: &commonv1.LocalizedText{
+				SourceText:   deref(item.GigTitle),
+				DisplayText:  deref(item.GigTitle),
+				Availability: commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
+			},
 			Currency:       deref(item.Currency),
 			EstimatedPrice: derefInt64(item.EstimatedPrice),
 			AcceptedPrice:  derefInt64(item.AcceptedPrice),

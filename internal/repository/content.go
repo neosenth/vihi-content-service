@@ -27,21 +27,34 @@ func (r *ContentRepository) DB() *sqlx.DB {
 
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id,
-hls_url, thumbnail_url, caption, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
+hls_url, thumbnail_url, body_text, body_locale, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
 gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name,
 created_at, updated_at, archived_at, tombstoned_at`
 
 func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Content) (*models.Content, error) {
 	query := `
 INSERT INTO contents (
-  content_id, creator_id, content_type, state, visibility, caption, hashtags, mentions,
+  content_id, creator_id, content_type, state, visibility, body_text, body_locale, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
-  :content_id, :creator_id, :content_type, :state, :visibility, :caption, :hashtags, :mentions,
+  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
 )
 RETURNING ` + contentSelectColumns
 	return queryNamedContent(ctx, r.db, query, item)
+}
+
+func (r *ContentRepository) CreateDraftTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
+	query := `
+INSERT INTO contents (
+  content_id, creator_id, content_type, state, visibility, body_text, body_locale, hashtags, mentions,
+  location_lat, location_lng, place_name, place_id, created_at, updated_at
+) VALUES (
+  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale, :hashtags, :mentions,
+  :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
+)
+RETURNING ` + contentSelectColumns
+	return queryNamedContent(ctx, tx, query, item)
 }
 
 func (r *ContentRepository) GetByIDTx(ctx context.Context, tx *sqlx.Tx, contentID string) (*models.Content, error) {
@@ -156,7 +169,8 @@ func (r *ContentRepository) UpdateContent(ctx context.Context, item *models.Cont
 UPDATE contents
 SET
   visibility = COALESCE(:visibility, visibility),
-  caption = :caption,
+  body_text = :body_text,
+  body_locale = COALESCE(NULLIF(:body_locale, ''), body_locale),
   hashtags = :hashtags,
   mentions = :mentions,
   location_lat = CASE
@@ -176,7 +190,8 @@ RETURNING ` + contentSelectColumns
 		"content_id":     item.ContentID,
 		"creator_id":     item.CreatorID,
 		"visibility":     nullableStringValue(item.Visibility),
-		"caption":        item.Caption,
+		"body_text":      item.BodyText,
+		"body_locale":    item.BodyLocale,
 		"hashtags":       item.Hashtags,
 		"mentions":       item.Mentions,
 		"location_lat":   item.LocationLat,
@@ -193,7 +208,8 @@ func (r *ContentRepository) UpdateContentTx(ctx context.Context, tx *sqlx.Tx, it
 UPDATE contents
 SET
   visibility = COALESCE(:visibility, visibility),
-  caption = :caption,
+  body_text = :body_text,
+  body_locale = COALESCE(NULLIF(:body_locale, ''), body_locale),
   hashtags = :hashtags,
   mentions = :mentions,
   location_lat = CASE
@@ -213,7 +229,8 @@ RETURNING ` + contentSelectColumns
 		"content_id":     item.ContentID,
 		"creator_id":     item.CreatorID,
 		"visibility":     nullableStringValue(item.Visibility),
-		"caption":        item.Caption,
+		"body_text":      item.BodyText,
+		"body_locale":    item.BodyLocale,
 		"hashtags":       item.Hashtags,
 		"mentions":       item.Mentions,
 		"location_lat":   item.LocationLat,

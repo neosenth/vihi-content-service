@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxContentCaptionLength = 5000
+	maxContentBodyLength    = 5000
 	maxContentHashtagCount  = 20
 	maxContentHashtagLength = 50
 	maxContentMentionCount  = 20
@@ -147,9 +147,9 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 	if err != nil {
 		return nil, err
 	}
-	caption := strings.TrimSpace(msg.GetCaption())
-	if len(caption) > maxContentCaptionLength {
-		return nil, newPolicyError("invalid_content", "caption is too long")
+	bodyText := strings.TrimSpace(msg.GetBodyText())
+	if len(bodyText) > maxContentBodyLength {
+		return nil, newPolicyError("invalid_content", "body text is too long")
 	}
 	item := &models.Content{
 		ContentID:   models.NewContentID(),
@@ -157,12 +157,28 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		ContentType: contentTypeFromProto(msg.GetContentType()),
 		State:       "draft",
 		Visibility:  contentVisibilityFromProto(msg.GetVisibility()),
-		Caption:     caption,
+		BodyText:    bodyText,
+		BodyLocale:  normalizeLocale(msg.GetSourceLocale()),
 		Hashtags:    hashtags,
 		Mentions:    mentions,
 	}
 	applyLocation(item, msg.GetLocation())
-	return s.repo.CreateDraft(ctx, item)
+	tx, err := s.repo.DB().BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin create content tx: %w", err)
+	}
+	defer tx.Rollback()
+	created, err := s.repo.CreateDraftTx(ctx, tx, item)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLocalizationUpsertTx(ctx, tx, created); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit create content tx: %w", err)
+	}
+	return created, nil
 }
 
 func (s *ContentService) ListCreatorContent(ctx context.Context, creatorID, requestingUserID, contentType string, page, pageSize int) ([]*models.Content, int64, error) {
@@ -204,16 +220,17 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 	if err != nil {
 		return nil, err
 	}
-	caption := strings.TrimSpace(msg.GetCaption())
-	if len(caption) > maxContentCaptionLength {
-		return nil, newPolicyError("invalid_content", "caption is too long")
+	bodyText := strings.TrimSpace(msg.GetBodyText())
+	if len(bodyText) > maxContentBodyLength {
+		return nil, newPolicyError("invalid_content", "body text is too long")
 	}
 
 	item := &models.Content{
 		ContentID:  msg.GetContentId(),
 		CreatorID:  creatorID,
 		Visibility: visibilityFromOptionalProto(msg.Visibility),
-		Caption:    caption,
+		BodyText:   bodyText,
+		BodyLocale: normalizeLocale(msg.GetSourceLocale()),
 		Hashtags:   hashtags,
 		Mentions:   mentions,
 	}
@@ -230,6 +247,9 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 		return nil, err
 	}
 	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventUpdated, updated); err != nil {
+		return nil, err
+	}
+	if err := s.enqueueLocalizationUpsertTx(ctx, tx, updated); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -316,7 +336,7 @@ func (s *ContentService) AttachGigExtension(ctx context.Context, msg *contentv1.
 		ContentID:      msg.GetContentId(),
 		ContentType:    "gig_post",
 		GigID:          stringPtr(gig.GetGigId()),
-		GigTitle:       stringPtr(gig.GetTitle()),
+		GigTitle:       stringPtr(gig.GetTitle().GetSourceText()),
 		Currency:       stringPtr(gig.GetCurrency()),
 		EstimatedPrice: &estimatedPrice,
 		AcceptedPrice:  &acceptedPrice,
@@ -460,13 +480,32 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 		HLSURL:           item.HLSURL,
 		ThumbnailURL:     item.ThumbnailURL,
 		ProcessingStatus: item.ProcessingStatus,
-		Caption:          item.Caption,
+		BodyText:         item.BodyText,
+		BodyLocale:       item.BodyLocale,
 		GigID:            item.GigID,
 		GigStatus:        item.GigStatus,
 		UpdatedAtUnixMs:  item.UpdatedAt.UnixMilli(),
 	}
 	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content lifecycle event: %w", err)
+	}
+	return nil
+}
+
+func (s *ContentService) enqueueLocalizationUpsertTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) error {
+	if s.outboxRepo == nil || item == nil || strings.TrimSpace(item.BodyText) == "" {
+		return nil
+	}
+	payload := models.LocalizationTextUpsertPayload{
+		ResourceType: "content",
+		ResourceID:   item.ContentID,
+		FieldName:    "body",
+		OwnerService: "content-service",
+		SourceLocale: item.BodyLocale,
+		SourceText:   item.BodyText,
+	}
+	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, models.ContentEventLocalizationUpsert, item.ContentID, payload); err != nil {
+		return fmt.Errorf("enqueue content localization upsert: %w", err)
 	}
 	return nil
 }
@@ -522,6 +561,12 @@ func stringPtr(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+func normalizeLocale(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	value = strings.ReplaceAll(value, "_", "-")
+	return value
 }
 
 func gigUrgencyToStorage(value gigv1.GigUrgency) string {

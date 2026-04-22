@@ -155,7 +155,8 @@ func contentRowForTest(
 		"hero_media_asset_id",
 		"hls_url",
 		"thumbnail_url",
-		"caption",
+		"body_text",
+		"body_locale",
 		"processing_status",
 		"hashtags",
 		"mentions",
@@ -186,6 +187,7 @@ func contentRowForTest(
 		"https://cdn.example.com/video/master.m3u8",
 		"https://cdn.example.com/video/thumb.jpg",
 		"caption",
+		"en",
 		"ready",
 		"{}",
 		"{}",
@@ -209,4 +211,4 @@ func contentRowForTest(
 	)
 }
 
-const contentSelectColumnsForTest = "content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id, hls_url, thumbnail_url, caption, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id, gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name, created_at, updated_at, archived_at, tombstoned_at"
+const contentSelectColumnsForTest = "content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id, hls_url, thumbnail_url, body_text, body_locale, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id, gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name, created_at, updated_at, archived_at, tombstoned_at"

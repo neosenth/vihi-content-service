@@ -7,7 +7,8 @@ CREATE TABLE IF NOT EXISTS contents (
   hero_media_asset_id UUID NULL,
   hls_url TEXT NOT NULL DEFAULT '',
   thumbnail_url TEXT NOT NULL DEFAULT '',
-  caption TEXT NOT NULL DEFAULT '',
+  body_text TEXT NOT NULL DEFAULT '',
+  body_locale TEXT NOT NULL DEFAULT '',
   processing_status TEXT NOT NULL DEFAULT '',
   hashtags TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
   mentions TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS contents (
 CREATE OR REPLACE FUNCTION contents_search_document_update() RETURNS trigger AS $$
 BEGIN
   NEW.search_document :=
-    setweight(to_tsvector('simple', COALESCE(NEW.caption, '')), 'A') ||
+    setweight(to_tsvector('simple', COALESCE(NEW.body_text, '')), 'A') ||
     setweight(to_tsvector('simple', array_to_string(NEW.hashtags, ' ')), 'A') ||
     setweight(to_tsvector('simple', COALESCE(NEW.gig_title, '')), 'A') ||
     setweight(to_tsvector('simple', COALESCE(NEW.location_name, '')), 'B') ||
@@ -45,7 +46,7 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS trg_contents_search_document ON contents;
 CREATE TRIGGER trg_contents_search_document
-BEFORE INSERT OR UPDATE OF caption, hashtags, gig_title, location_name, place_name
+BEFORE INSERT OR UPDATE OF body_text, hashtags, gig_title, location_name, place_name
 ON contents
 FOR EACH ROW
 EXECUTE FUNCTION contents_search_document_update();

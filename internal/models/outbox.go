@@ -14,6 +14,7 @@ const (
 	ContentEventTombstoned         = "content.tombstoned"
 	ContentEventHeroMediaChanged   = "content.hero_media_changed"
 	ContentEventGigExtensionUpdate = "content.gig_extension_updated"
+	ContentEventLocalizationUpsert = "vihi.localization.text.upserted.v1"
 )
 
 const (
@@ -34,10 +35,21 @@ type ContentLifecyclePayload struct {
 	HLSURL           string  `json:"hls_url,omitempty"`
 	ThumbnailURL     string  `json:"thumbnail_url,omitempty"`
 	ProcessingStatus string  `json:"processing_status,omitempty"`
-	Caption          string  `json:"caption,omitempty"`
+	BodyText         string  `json:"body_text,omitempty"`
+	BodyLocale       string  `json:"body_locale,omitempty"`
 	GigID            *string `json:"gig_id,omitempty"`
 	GigStatus        *string `json:"gig_status,omitempty"`
 	UpdatedAtUnixMs  int64   `json:"updated_at_unix_ms"`
+}
+
+type LocalizationTextUpsertPayload struct {
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	FieldName    string `json:"field_name"`
+	OwnerService string `json:"owner_service"`
+	SourceLocale string `json:"source_locale"`
+	SourceText   string `json:"source_text"`
+	VersionHash  string `json:"version_hash,omitempty"`
 }
 
 type ContentOutboxEvent struct {

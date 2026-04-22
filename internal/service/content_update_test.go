@@ -13,7 +13,7 @@ import (
 func TestUpdateContentOnLivePostEnqueuesUpdatedEventOnly(t *testing.T) {
 	svc, mock, cleanup := newPublishContentTestService(t)
 	defer cleanup()
-	caption := "updated caption"
+	bodyText := "updated caption"
 
 	mock.ExpectQuery(regexp.QuoteMeta(
 		"SELECT " + contentSelectColumnsForTest + " FROM contents WHERE content_id = $1",
@@ -30,11 +30,18 @@ func TestUpdateContentOnLivePostEnqueuesUpdatedEventOnly(t *testing.T) {
 	`)).
 		WithArgs(sqlmock.AnyArg(), "content.updated", "content-1", sqlmock.AnyArg(), "pending").
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(regexp.QuoteMeta(`
+	INSERT INTO content_outbox_events (
+	  id, event_type, content_id, payload, status, attempt_count, available_at, created_at
+	) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+	`)).
+		WithArgs(sqlmock.AnyArg(), "vihi.localization.text.upserted.v1", "content-1", sqlmock.AnyArg(), "pending").
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 
 	updated, err := svc.UpdateContent(context.Background(), "creator-1", &contentv1.UpdateContentRequest{
 		ContentId: "content-1",
-		Caption:   &caption,
+		BodyText:  &bodyText,
 	})
 	if err != nil {
 		t.Fatalf("UpdateContent returned error: %v", err)
