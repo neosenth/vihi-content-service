@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/locale"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
@@ -152,15 +153,23 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		return nil, newPolicyError("invalid_content", "body text is too long")
 	}
 	item := &models.Content{
-		ContentID:   models.NewContentID(),
-		CreatorID:   creatorID,
-		ContentType: contentTypeFromProto(msg.GetContentType()),
-		State:       "draft",
-		Visibility:  contentVisibilityFromProto(msg.GetVisibility()),
-		BodyText:    bodyText,
-		BodyLocale:  normalizeLocale(msg.GetSourceLocale()),
-		Hashtags:    hashtags,
-		Mentions:    mentions,
+		ContentID:             models.NewContentID(),
+		CreatorID:             creatorID,
+		ContentType:           contentTypeFromProto(msg.GetContentType()),
+		State:                 "draft",
+		Visibility:            contentVisibilityFromProto(msg.GetVisibility()),
+		BodyText:              bodyText,
+		BodyLocale:            normalizeLocale(msg.GetSourceLocale()),
+		AIAnalysisJobID:       strings.TrimSpace(msg.GetAiAnalysisJobId()),
+		AudioLocaleHint:       normalizeLocale(msg.GetAudioLocaleHint()),
+		AudioLocaleConfidence: normalizeConfidence(float64(msg.GetAudioLocaleConfidence())),
+		AudioSpeechPresent:    msg.GetAudioSpeechPresent(),
+		AudioIsMixedLanguage:  msg.GetAudioIsMixedLanguage(),
+		AudioLocaleAlternatives: sanitizeAudioLocaleAlternatives(
+			msg.GetAudioLocaleAlternatives(),
+		),
+		Hashtags: hashtags,
+		Mentions: mentions,
 	}
 	applyLocation(item, msg.GetLocation())
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
@@ -233,6 +242,29 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 		BodyLocale: normalizeLocale(msg.GetSourceLocale()),
 		Hashtags:   hashtags,
 		Mentions:   mentions,
+	}
+	if msg.AiAnalysisJobId != nil {
+		item.AIAnalysisJobID = strings.TrimSpace(msg.GetAiAnalysisJobId())
+	}
+	if msg.AudioLocaleHint != nil {
+		item.AudioLocaleHint = normalizeLocale(msg.GetAudioLocaleHint())
+	}
+	if msg.AudioLocaleConfidence != nil {
+		item.AudioLocaleConfidence = normalizeConfidence(float64(msg.GetAudioLocaleConfidence()))
+	}
+	if msg.AudioSpeechPresent != nil {
+		item.AudioSpeechPresent = msg.GetAudioSpeechPresent()
+		item.AudioSpeechPresentSet = true
+	}
+	if msg.AudioIsMixedLanguage != nil {
+		item.AudioIsMixedLanguage = msg.GetAudioIsMixedLanguage()
+		item.AudioIsMixedLanguageSet = true
+	}
+	if len(msg.GetAudioLocaleAlternatives()) > 0 {
+		item.AudioLocaleAlternatives = sanitizeAudioLocaleAlternatives(
+			msg.GetAudioLocaleAlternatives(),
+		)
+		item.AudioLocaleAlternativesSet = true
 	}
 	if !msg.GetClearLocation() {
 		applyLocation(item, msg.GetLocation())
@@ -470,21 +502,27 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 		return nil
 	}
 	payload := models.ContentLifecyclePayload{
-		EventType:        eventType,
-		ContentID:        item.ContentID,
-		CreatorID:        item.CreatorID,
-		ContentType:      item.ContentType,
-		State:            item.State,
-		Visibility:       item.Visibility,
-		HeroMediaAssetID: item.HeroMediaAssetID,
-		HLSURL:           item.HLSURL,
-		ThumbnailURL:     item.ThumbnailURL,
-		ProcessingStatus: item.ProcessingStatus,
-		BodyText:         item.BodyText,
-		BodyLocale:       item.BodyLocale,
-		GigID:            item.GigID,
-		GigStatus:        item.GigStatus,
-		UpdatedAtUnixMs:  item.UpdatedAt.UnixMilli(),
+		EventType:               eventType,
+		ContentID:               item.ContentID,
+		CreatorID:               item.CreatorID,
+		ContentType:             item.ContentType,
+		State:                   item.State,
+		Visibility:              item.Visibility,
+		HeroMediaAssetID:        item.HeroMediaAssetID,
+		HLSURL:                  item.HLSURL,
+		ThumbnailURL:            item.ThumbnailURL,
+		ProcessingStatus:        item.ProcessingStatus,
+		BodyText:                item.BodyText,
+		BodyLocale:              item.BodyLocale,
+		AIAnalysisJobID:         item.AIAnalysisJobID,
+		AudioLocaleHint:         item.AudioLocaleHint,
+		AudioLocaleConfidence:   item.AudioLocaleConfidence,
+		AudioSpeechPresent:      item.AudioSpeechPresent,
+		AudioIsMixedLanguage:    item.AudioIsMixedLanguage,
+		AudioLocaleAlternatives: []string(item.AudioLocaleAlternatives),
+		GigID:                   item.GigID,
+		GigStatus:               item.GigStatus,
+		UpdatedAtUnixMs:         item.UpdatedAt.UnixMilli(),
 	}
 	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content lifecycle event: %w", err)
@@ -564,9 +602,40 @@ func stringPtr(value string) *string {
 }
 
 func normalizeLocale(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	value = strings.ReplaceAll(value, "_", "-")
+	return locale.Normalize(value, "")
+}
+
+func normalizeConfidence(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
 	return value
+}
+
+func sanitizeAudioLocaleAlternatives(values []string) pq.StringArray {
+	if len(values) == 0 {
+		return pq.StringArray{}
+	}
+	seen := make(map[string]struct{}, len(values))
+	out := make(pq.StringArray, 0, len(values))
+	for _, value := range values {
+		localeCode := normalizeLocale(value)
+		if localeCode == "" {
+			continue
+		}
+		if _, ok := seen[localeCode]; ok {
+			continue
+		}
+		seen[localeCode] = struct{}{}
+		out = append(out, localeCode)
+		if len(out) >= 8 {
+			break
+		}
+	}
+	return out
 }
 
 func gigUrgencyToStorage(value gigv1.GigUrgency) string {

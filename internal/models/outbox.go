@@ -25,21 +25,27 @@ const (
 )
 
 type ContentLifecyclePayload struct {
-	EventType        string  `json:"event_type"`
-	ContentID        string  `json:"content_id"`
-	CreatorID        string  `json:"creator_id"`
-	ContentType      string  `json:"content_type"`
-	State            string  `json:"state"`
-	Visibility       string  `json:"visibility"`
-	HeroMediaAssetID string  `json:"hero_media_asset_id,omitempty"`
-	HLSURL           string  `json:"hls_url,omitempty"`
-	ThumbnailURL     string  `json:"thumbnail_url,omitempty"`
-	ProcessingStatus string  `json:"processing_status,omitempty"`
-	BodyText         string  `json:"body_text,omitempty"`
-	BodyLocale       string  `json:"body_locale,omitempty"`
-	GigID            *string `json:"gig_id,omitempty"`
-	GigStatus        *string `json:"gig_status,omitempty"`
-	UpdatedAtUnixMs  int64   `json:"updated_at_unix_ms"`
+	EventType               string   `json:"event_type"`
+	ContentID               string   `json:"content_id"`
+	CreatorID               string   `json:"creator_id"`
+	ContentType             string   `json:"content_type"`
+	State                   string   `json:"state"`
+	Visibility              string   `json:"visibility"`
+	HeroMediaAssetID        string   `json:"hero_media_asset_id,omitempty"`
+	HLSURL                  string   `json:"hls_url,omitempty"`
+	ThumbnailURL            string   `json:"thumbnail_url,omitempty"`
+	ProcessingStatus        string   `json:"processing_status,omitempty"`
+	BodyText                string   `json:"body_text,omitempty"`
+	BodyLocale              string   `json:"body_locale,omitempty"`
+	AIAnalysisJobID         string   `json:"ai_analysis_job_id,omitempty"`
+	AudioLocaleHint         string   `json:"audio_locale_hint,omitempty"`
+	AudioLocaleConfidence   float64  `json:"audio_locale_confidence"`
+	AudioSpeechPresent      bool     `json:"audio_speech_present"`
+	AudioIsMixedLanguage    bool     `json:"audio_is_mixed_language"`
+	AudioLocaleAlternatives []string `json:"audio_locale_alternatives,omitempty"`
+	GigID                   *string  `json:"gig_id,omitempty"`
+	GigStatus               *string  `json:"gig_status,omitempty"`
+	UpdatedAtUnixMs         int64    `json:"updated_at_unix_ms"`
 }
 
 type LocalizationTextUpsertPayload struct {

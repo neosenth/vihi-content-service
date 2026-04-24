@@ -27,17 +27,23 @@ func (r *ContentRepository) DB() *sqlx.DB {
 
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id,
-hls_url, thumbnail_url, body_text, body_locale, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
+hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence,
+audio_speech_present, audio_is_mixed_language, audio_locale_alternatives,
+processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
 gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name,
 created_at, updated_at, archived_at, tombstoned_at`
 
 func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Content) (*models.Content, error) {
 	query := `
 INSERT INTO contents (
-  content_id, creator_id, content_type, state, visibility, body_text, body_locale, hashtags, mentions,
+  content_id, creator_id, content_type, state, visibility, body_text, body_locale,
+  ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
+  audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
-  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale, :hashtags, :mentions,
+  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
+  :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
+  :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
 )
 RETURNING ` + contentSelectColumns
@@ -47,10 +53,14 @@ RETURNING ` + contentSelectColumns
 func (r *ContentRepository) CreateDraftTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
 	query := `
 INSERT INTO contents (
-  content_id, creator_id, content_type, state, visibility, body_text, body_locale, hashtags, mentions,
+  content_id, creator_id, content_type, state, visibility, body_text, body_locale,
+  ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
+  audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
-  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale, :hashtags, :mentions,
+  :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
+  :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
+  :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
 )
 RETURNING ` + contentSelectColumns
@@ -171,6 +181,24 @@ SET
   visibility = COALESCE(:visibility, visibility),
   body_text = :body_text,
   body_locale = COALESCE(NULLIF(:body_locale, ''), body_locale),
+  ai_analysis_job_id = COALESCE(NULLIF(:ai_analysis_job_id, ''), ai_analysis_job_id),
+  audio_locale_hint = COALESCE(NULLIF(:audio_locale_hint, ''), audio_locale_hint),
+  audio_locale_confidence = CASE
+    WHEN :audio_locale_confidence > 0 THEN :audio_locale_confidence
+    ELSE audio_locale_confidence
+  END,
+  audio_speech_present = CASE
+    WHEN :update_audio_speech_present THEN :audio_speech_present
+    ELSE audio_speech_present
+  END,
+  audio_is_mixed_language = CASE
+    WHEN :update_audio_is_mixed_language THEN :audio_is_mixed_language
+    ELSE audio_is_mixed_language
+  END,
+  audio_locale_alternatives = CASE
+    WHEN :update_audio_locale_alternatives THEN :audio_locale_alternatives
+    ELSE audio_locale_alternatives
+  END,
   hashtags = :hashtags,
   mentions = :mentions,
   location_lat = CASE
@@ -187,18 +215,27 @@ SET
 WHERE content_id = :content_id AND creator_id = :creator_id AND state IN ('draft', 'live')
 RETURNING ` + contentSelectColumns
 	args := map[string]any{
-		"content_id":     item.ContentID,
-		"creator_id":     item.CreatorID,
-		"visibility":     nullableStringValue(item.Visibility),
-		"body_text":      item.BodyText,
-		"body_locale":    item.BodyLocale,
-		"hashtags":       item.Hashtags,
-		"mentions":       item.Mentions,
-		"location_lat":   item.LocationLat,
-		"location_lng":   item.LocationLng,
-		"place_name":     item.PlaceName,
-		"place_id":       item.PlaceID,
-		"clear_location": clearLocation,
+		"content_id":                       item.ContentID,
+		"creator_id":                       item.CreatorID,
+		"visibility":                       nullableStringValue(item.Visibility),
+		"body_text":                        item.BodyText,
+		"body_locale":                      item.BodyLocale,
+		"ai_analysis_job_id":               item.AIAnalysisJobID,
+		"audio_locale_hint":                item.AudioLocaleHint,
+		"audio_locale_confidence":          item.AudioLocaleConfidence,
+		"audio_speech_present":             item.AudioSpeechPresent,
+		"audio_is_mixed_language":          item.AudioIsMixedLanguage,
+		"audio_locale_alternatives":        item.AudioLocaleAlternatives,
+		"update_audio_speech_present":      item.AudioSpeechPresentSet,
+		"update_audio_is_mixed_language":   item.AudioIsMixedLanguageSet,
+		"update_audio_locale_alternatives": item.AudioLocaleAlternativesSet,
+		"hashtags":                         item.Hashtags,
+		"mentions":                         item.Mentions,
+		"location_lat":                     item.LocationLat,
+		"location_lng":                     item.LocationLng,
+		"place_name":                       item.PlaceName,
+		"place_id":                         item.PlaceID,
+		"clear_location":                   clearLocation,
 	}
 	return queryNamedContent(ctx, r.db, query, args)
 }
@@ -210,6 +247,24 @@ SET
   visibility = COALESCE(:visibility, visibility),
   body_text = :body_text,
   body_locale = COALESCE(NULLIF(:body_locale, ''), body_locale),
+  ai_analysis_job_id = COALESCE(NULLIF(:ai_analysis_job_id, ''), ai_analysis_job_id),
+  audio_locale_hint = COALESCE(NULLIF(:audio_locale_hint, ''), audio_locale_hint),
+  audio_locale_confidence = CASE
+    WHEN :audio_locale_confidence > 0 THEN :audio_locale_confidence
+    ELSE audio_locale_confidence
+  END,
+  audio_speech_present = CASE
+    WHEN :update_audio_speech_present THEN :audio_speech_present
+    ELSE audio_speech_present
+  END,
+  audio_is_mixed_language = CASE
+    WHEN :update_audio_is_mixed_language THEN :audio_is_mixed_language
+    ELSE audio_is_mixed_language
+  END,
+  audio_locale_alternatives = CASE
+    WHEN :update_audio_locale_alternatives THEN :audio_locale_alternatives
+    ELSE audio_locale_alternatives
+  END,
   hashtags = :hashtags,
   mentions = :mentions,
   location_lat = CASE
@@ -226,18 +281,27 @@ SET
 WHERE content_id = :content_id AND creator_id = :creator_id AND state IN ('draft', 'live')
 RETURNING ` + contentSelectColumns
 	args := map[string]any{
-		"content_id":     item.ContentID,
-		"creator_id":     item.CreatorID,
-		"visibility":     nullableStringValue(item.Visibility),
-		"body_text":      item.BodyText,
-		"body_locale":    item.BodyLocale,
-		"hashtags":       item.Hashtags,
-		"mentions":       item.Mentions,
-		"location_lat":   item.LocationLat,
-		"location_lng":   item.LocationLng,
-		"place_name":     item.PlaceName,
-		"place_id":       item.PlaceID,
-		"clear_location": clearLocation,
+		"content_id":                       item.ContentID,
+		"creator_id":                       item.CreatorID,
+		"visibility":                       nullableStringValue(item.Visibility),
+		"body_text":                        item.BodyText,
+		"body_locale":                      item.BodyLocale,
+		"ai_analysis_job_id":               item.AIAnalysisJobID,
+		"audio_locale_hint":                item.AudioLocaleHint,
+		"audio_locale_confidence":          item.AudioLocaleConfidence,
+		"audio_speech_present":             item.AudioSpeechPresent,
+		"audio_is_mixed_language":          item.AudioIsMixedLanguage,
+		"audio_locale_alternatives":        item.AudioLocaleAlternatives,
+		"update_audio_speech_present":      item.AudioSpeechPresentSet,
+		"update_audio_is_mixed_language":   item.AudioIsMixedLanguageSet,
+		"update_audio_locale_alternatives": item.AudioLocaleAlternativesSet,
+		"hashtags":                         item.Hashtags,
+		"mentions":                         item.Mentions,
+		"location_lat":                     item.LocationLat,
+		"location_lng":                     item.LocationLng,
+		"place_name":                       item.PlaceName,
+		"place_id":                         item.PlaceID,
+		"clear_location":                   clearLocation,
 	}
 	return queryNamedContent(ctx, tx, query, args)
 }

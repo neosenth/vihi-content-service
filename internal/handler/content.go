@@ -362,9 +362,15 @@ func modelToProto(item *models.Content) *contentv1.Content {
 			DisplayText:   item.BodyText,
 			Availability:  commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
 		},
-		CreatedAt: item.CreatedAt.Unix(),
-		UpdatedAt: item.UpdatedAt.Unix(),
+		AiAnalysisJobId:       item.AIAnalysisJobID,
+		AudioLocaleHint:       item.AudioLocaleHint,
+		AudioLocaleConfidence: float32(item.AudioLocaleConfidence),
+		AudioSpeechPresent:    item.AudioSpeechPresent,
+		AudioIsMixedLanguage:  item.AudioIsMixedLanguage,
+		CreatedAt:             item.CreatedAt.Unix(),
+		UpdatedAt:             item.UpdatedAt.Unix(),
 	}
+	resp.AudioLocaleAlternatives = append(resp.AudioLocaleAlternatives, item.AudioLocaleAlternatives...)
 	resp.Hashtags = append(resp.Hashtags, item.Hashtags...)
 	resp.Mentions = append(resp.Mentions, item.Mentions...)
 	if item.LocationLat != nil || item.LocationLng != nil || item.PlaceName != nil || item.PlaceID != nil {
