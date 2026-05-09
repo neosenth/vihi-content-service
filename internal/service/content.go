@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
@@ -301,35 +300,41 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 	if item.State == "archived" || item.State == "tombstoned" {
 		return nil, newPolicyError("content_terminal", "content is not publishable in its current state")
 	}
-	if item.State == "live" {
-		log.Printf("Content: publish skipped for already-live content_id=%s creator_id=%s", contentID, creatorID)
-		return item, nil
-	}
-	if strings.TrimSpace(item.HeroMediaAssetID) == "" {
-		return nil, newPolicyError("hero_media_required", "hero media is required before publishing")
-	}
-	if strings.TrimSpace(item.HLSURL) == "" {
-		return nil, newPolicyError("hero_media_not_ready", "hero media playback is not ready yet")
-	}
-	if !strings.EqualFold(strings.TrimSpace(item.ProcessingStatus), "ready") {
-		return nil, newPolicyError("hero_media_processing", "hero media processing is not complete yet")
+	if err := validatePublishReady(item); err != nil {
+		return nil, err
 	}
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin publish content tx: %w", err)
 	}
 	defer tx.Rollback()
-	published, err := s.repo.PublishTx(ctx, tx, contentID, creatorID)
-	if err != nil {
-		return nil, normalizeContentLookupError(err)
+	published := item
+	if item.State != "live" {
+		published, err = s.repo.PublishTx(ctx, tx, contentID, creatorID)
+		if err != nil {
+			return nil, normalizeContentLookupError(err)
+		}
 	}
-	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventPublished, published); err != nil {
+	if err := s.enqueuePublishedLifecycleOnceTx(ctx, tx, published); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit publish content tx: %w", err)
 	}
 	return published, nil
+}
+
+func validatePublishReady(item *models.Content) error {
+	if strings.TrimSpace(item.HeroMediaAssetID) == "" {
+		return newPolicyError("hero_media_required", "hero media is required before publishing")
+	}
+	if strings.TrimSpace(item.HLSURL) == "" {
+		return newPolicyError("hero_media_not_ready", "hero media playback is not ready yet")
+	}
+	if !strings.EqualFold(strings.TrimSpace(item.ProcessingStatus), "ready") {
+		return newPolicyError("hero_media_processing", "hero media processing is not complete yet")
+	}
+	return nil
 }
 
 func (s *ContentService) UpsertHeroMedia(ctx context.Context, msg *contentv1.UpsertHeroMediaRequest) (*models.Content, error) {
@@ -501,7 +506,26 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 	if s.outboxRepo == nil || item == nil {
 		return nil
 	}
-	payload := models.ContentLifecyclePayload{
+	payload := contentLifecyclePayload(eventType, item)
+	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
+		return fmt.Errorf("enqueue content lifecycle event: %w", err)
+	}
+	return nil
+}
+
+func (s *ContentService) enqueuePublishedLifecycleOnceTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) error {
+	if s.outboxRepo == nil || item == nil {
+		return nil
+	}
+	payload := contentLifecyclePayload(models.ContentEventPublished, item)
+	if _, _, err := s.outboxRepo.EnqueueContentPublishedOnceTx(ctx, tx, item.ContentID, payload); err != nil {
+		return fmt.Errorf("enqueue content.published lifecycle event: %w", err)
+	}
+	return nil
+}
+
+func contentLifecyclePayload(eventType string, item *models.Content) models.ContentLifecyclePayload {
+	return models.ContentLifecyclePayload{
 		EventType:               eventType,
 		ContentID:               item.ContentID,
 		CreatorID:               item.CreatorID,
@@ -524,10 +548,6 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 		GigStatus:               item.GigStatus,
 		UpdatedAtUnixMs:         item.UpdatedAt.UnixMilli(),
 	}
-	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
-		return fmt.Errorf("enqueue content lifecycle event: %w", err)
-	}
-	return nil
 }
 
 func (s *ContentService) enqueueLocalizationUpsertTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) error {

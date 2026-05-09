@@ -33,13 +33,15 @@ WHERE content_id = $1 AND creator_id = $2 AND state IN ('draft', 'live')
 RETURNING `+contentSelectColumnsForTest)).
 		WithArgs("content-1", "creator-1").
 		WillReturnRows(contentRowForTest("content-1", "creator-1", "live"))
-	mock.ExpectExec(regexp.QuoteMeta(`
+	mock.ExpectQuery(regexp.QuoteMeta(`
 	INSERT INTO content_outbox_events (
 	  id, event_type, content_id, payload, status, attempt_count, available_at, created_at
-	) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+ON CONFLICT (content_id, event_type) WHERE event_type = 'content.published' DO NOTHING
+RETURNING id
 	`)).
 		WithArgs(sqlmock.AnyArg(), "content.published", "content-1", sqlmock.AnyArg(), "pending").
-		WillReturnResult(sqlmock.NewResult(1, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("00000000-0000-0000-0000-000000000001"))
 	mock.ExpectCommit()
 
 	published, err := svc.PublishContent(
@@ -67,6 +69,17 @@ func TestPublishContentAllowsAlreadyLiveContent(t *testing.T) {
 	)).
 		WithArgs("content-1").
 		WillReturnRows(contentRowForTest("content-1", "creator-1", "live"))
+	mock.ExpectBegin()
+	mock.ExpectQuery(regexp.QuoteMeta(`
+	INSERT INTO content_outbox_events (
+	  id, event_type, content_id, payload, status, attempt_count, available_at, created_at
+) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+ON CONFLICT (content_id, event_type) WHERE event_type = 'content.published' DO NOTHING
+RETURNING id
+	`)).
+		WithArgs(sqlmock.AnyArg(), "content.published", "content-1", sqlmock.AnyArg(), "pending").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("00000000-0000-0000-0000-000000000002"))
+	mock.ExpectCommit()
 
 	published, err := svc.PublishContent(
 		context.Background(),

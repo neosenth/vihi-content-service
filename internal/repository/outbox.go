@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,6 +36,34 @@ INSERT INTO content_outbox_events (
 		return uuid.Nil, fmt.Errorf("insert content outbox row: %w", err)
 	}
 	return id, nil
+}
+
+func (r *ContentOutboxRepository) EnqueueContentPublishedOnceTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	contentID string,
+	payload any,
+) (uuid.UUID, bool, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("marshal outbox payload: %w", err)
+	}
+	id := uuid.New()
+	var insertedID uuid.UUID
+	err = tx.QueryRowxContext(ctx, `
+INSERT INTO content_outbox_events (
+  id, event_type, content_id, payload, status, attempt_count, available_at, created_at
+) VALUES ($1, $2, $3, $4, $5, 0, NOW(), NOW())
+ON CONFLICT (content_id, event_type) WHERE event_type = 'content.published' DO NOTHING
+RETURNING id
+`, id, models.ContentEventPublished, contentID, body, models.OutboxStatusPending).Scan(&insertedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("insert content.published outbox row: %w", err)
+	}
+	return insertedID, true, nil
 }
 
 func (r *ContentOutboxRepository) ClaimBatch(ctx context.Context, leaseOwner string, limit int, leaseDuration time.Duration) ([]*models.ContentOutboxEvent, error) {

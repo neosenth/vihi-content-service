@@ -339,10 +339,6 @@ func (r *ContentRepository) AttachGigExtension(ctx context.Context, item *models
 UPDATE contents
 SET
   content_type = :content_type,
-  state = CASE
-    WHEN state IN ('archived', 'tombstoned') THEN state
-    ELSE 'live'
-  END,
   gig_id = :gig_id,
   gig_title = :gig_title,
   currency = :currency,
@@ -363,10 +359,6 @@ func (r *ContentRepository) AttachGigExtensionTx(ctx context.Context, tx *sqlx.T
 UPDATE contents
 SET
   content_type = :content_type,
-  state = CASE
-    WHEN state IN ('archived', 'tombstoned') THEN state
-    ELSE 'live'
-  END,
   gig_id = :gig_id,
   gig_title = :gig_title,
   currency = :currency,
