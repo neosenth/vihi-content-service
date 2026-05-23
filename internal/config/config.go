@@ -57,7 +57,9 @@ type NATSConfig struct {
 	Servers                   []string
 	AuthToken                 string
 	SubjectEvents             string
+	SubjectUserEvents         string
 	SubjectLocalizationUpsert string
+	SubjectLocalizationDelete string
 }
 
 func Load() (*Config, error) {
@@ -101,7 +103,9 @@ func Load() (*Config, error) {
 			Servers:                   getenvSlice("NATS_SERVERS", []string{}),
 			AuthToken:                 getenv("NATS_AUTH_TOKEN", ""),
 			SubjectEvents:             getenv("NATS_SUBJECT_CONTENT_EVENTS", "vihi.content.events.v1"),
+			SubjectUserEvents:         getenv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 			SubjectLocalizationUpsert: getenv("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
+			SubjectLocalizationDelete: getenv("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
 		},
 		GigService: GigServiceConfig{
 			BaseURL: getenv("GIG_SERVICE_URL", "http://localhost:8011"),

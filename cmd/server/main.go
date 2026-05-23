@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/accountdeletion"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/events"
@@ -54,6 +55,15 @@ func main() {
 	dispatcher := service.NewContentOutboxDispatcher(outboxRepo, publisher)
 	dispatcher.Start()
 	defer dispatcher.Stop()
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
+	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents, cfg.NATS.SubjectLocalizationDelete)
+	if err := deletionWorker.Start(appCtx); err != nil {
+		log.Printf("account deletion worker disabled: %v", err)
+	} else {
+		defer deletionWorker.Stop()
+		log.Println("account deletion worker started")
+	}
 	svc := service.NewContentService(repo, outboxRepo, gigClient, userClient)
 	h := handler.NewHandler(svc, localizationClient)
 	interceptors := connect.WithInterceptors(
