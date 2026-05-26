@@ -13,6 +13,7 @@ type Content struct {
 	ContentType                string         `db:"content_type"`
 	State                      string         `db:"state"`
 	Visibility                 string         `db:"visibility"`
+	ModerationState            string         `db:"moderation_state"`
 	HeroMediaAssetID           string         `db:"hero_media_asset_id"`
 	HLSURL                     string         `db:"hls_url"`
 	ThumbnailURL               string         `db:"thumbnail_url"`

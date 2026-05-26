@@ -287,6 +287,63 @@ func (h *Handler) CanArchiveContent(ctx context.Context, req *connect.Request[co
 	}), nil
 }
 
+func (h *Handler) ListContentForReview(ctx context.Context, req *connect.Request[contentv1.ListContentForReviewRequest]) (*connect.Response[contentv1.ListContentForReviewResponse], error) {
+	page := int(req.Msg.GetPagination().GetPage())
+	pageSize := int(req.Msg.GetPagination().GetPageSize())
+	contentType := ""
+	if req.Msg.ContentType != nil {
+		contentType = storageContentTypeFromProto(req.Msg.GetContentType())
+	}
+	moderationState := ""
+	if req.Msg.ModerationState != nil {
+		moderationState = storageModerationStateFromProto(req.Msg.GetModerationState())
+	}
+	items, total, err := h.svc.ListContentForReview(ctx, req.Msg.GetCreatorId(), req.Msg.GetQuery(), contentType, moderationState, page, pageSize)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*contentv1.ContentForReview, 0, len(items))
+	for _, item := range items {
+		out = append(out, contentForReviewToProto(item))
+	}
+	return connect.NewResponse(&contentv1.ListContentForReviewResponse{
+		Items:      out,
+		Pagination: paginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *Handler) GetContentForReview(ctx context.Context, req *connect.Request[contentv1.GetContentForReviewRequest]) (*connect.Response[contentv1.GetContentForReviewResponse], error) {
+	item, err := h.svc.GetContent(ctx, req.Msg.GetContentId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeNotFound, err)
+	}
+	return connect.NewResponse(&contentv1.GetContentForReviewResponse{Content: contentForReviewToProto(item)}), nil
+}
+
+func (h *Handler) SetContentModerationState(ctx context.Context, req *connect.Request[contentv1.SetContentModerationStateRequest]) (*connect.Response[contentv1.SetContentModerationStateResponse], error) {
+	staffCtx := req.Msg.GetContext()
+	item, err := h.svc.SetContentModerationState(
+		ctx,
+		req.Msg.GetContentId(),
+		storageModerationStateFromProto(req.Msg.GetModerationState()),
+		staffCtx.GetActorUserId(),
+		staffCtx.GetReasonCode(),
+		staffCtx.GetReason(),
+	)
+	if err != nil {
+		return nil, toContentMutationError(err)
+	}
+	return connect.NewResponse(&contentv1.SetContentModerationStateResponse{Content: contentForReviewToProto(item)}), nil
+}
+
+func (h *Handler) GetContentStatsForStaff(ctx context.Context, req *connect.Request[contentv1.GetContentStatsForStaffRequest]) (*connect.Response[contentv1.GetContentStatsForStaffResponse], error) {
+	count, err := h.svc.ContentStatsForStaff(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&contentv1.GetContentStatsForStaffResponse{ContentPosts_24H: count}), nil
+}
+
 func (h *Handler) contentToProto(ctx context.Context, locale string, item *models.Content) *contentv1.Content {
 	items := h.contentsToProto(ctx, locale, []*models.Content{item})
 	if len(items) == 0 {
@@ -438,6 +495,74 @@ func protoContentVisibility(value string) contentv1.ContentVisibility {
 		return contentv1.ContentVisibility_CONTENT_VISIBILITY_HIDDEN
 	default:
 		return contentv1.ContentVisibility_CONTENT_VISIBILITY_PUBLIC
+	}
+}
+
+func storageContentTypeFromProto(value contentv1.ContentType) string {
+	switch value {
+	case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
+		return "gig_post"
+	case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
+		return "video_post"
+	default:
+		return ""
+	}
+}
+
+func protoContentModerationState(value string) contentv1.ContentModerationState {
+	switch value {
+	case "under_review":
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_UNDER_REVIEW
+	case "hidden":
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_HIDDEN
+	case "policy_tombstoned":
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_POLICY_TOMBSTONED
+	case "restored":
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_RESTORED
+	case "none", "":
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_NONE
+	default:
+		return contentv1.ContentModerationState_CONTENT_MODERATION_STATE_UNSPECIFIED
+	}
+}
+
+func storageModerationStateFromProto(value contentv1.ContentModerationState) string {
+	switch value {
+	case contentv1.ContentModerationState_CONTENT_MODERATION_STATE_UNDER_REVIEW:
+		return "under_review"
+	case contentv1.ContentModerationState_CONTENT_MODERATION_STATE_HIDDEN:
+		return "hidden"
+	case contentv1.ContentModerationState_CONTENT_MODERATION_STATE_POLICY_TOMBSTONED:
+		return "policy_tombstoned"
+	case contentv1.ContentModerationState_CONTENT_MODERATION_STATE_RESTORED:
+		return "restored"
+	case contentv1.ContentModerationState_CONTENT_MODERATION_STATE_NONE:
+		return "none"
+	default:
+		return ""
+	}
+}
+
+func contentForReviewToProto(item *models.Content) *contentv1.ContentForReview {
+	if item == nil {
+		return nil
+	}
+	return &contentv1.ContentForReview{
+		ContentId:       item.ContentID,
+		CreatorId:       item.CreatorID,
+		ContentType:     protoContentType(item.ContentType),
+		State:           protoContentState(item.State),
+		Visibility:      protoContentVisibility(item.Visibility),
+		ModerationState: protoContentModerationState(item.ModerationState),
+		HeroMedia: &contentv1.HeroMedia{
+			MediaAssetId:     item.HeroMediaAssetID,
+			HlsUrl:           item.HLSURL,
+			ThumbnailUrl:     item.ThumbnailURL,
+			ProcessingStatus: item.ProcessingStatus,
+		},
+		BodyText:  item.BodyText,
+		CreatedAt: item.CreatedAt.Unix(),
+		UpdatedAt: item.UpdatedAt.Unix(),
 	}
 }
 

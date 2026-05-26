@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/locale"
@@ -443,6 +444,33 @@ func (s *ContentService) GetContentsByLocation(ctx context.Context, lat, lng, ra
 
 func (s *ContentService) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, int64, error) {
 	return s.repo.SearchHashtags(ctx, query, limit)
+}
+
+func (s *ContentService) ListContentForReview(ctx context.Context, creatorID, query, contentType, moderationState string, page, pageSize int) ([]*models.Content, int64, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	offset := (page - 1) * pageSize
+	return s.repo.ListForReview(ctx, creatorID, query, contentType, moderationState, pageSize, offset)
+}
+
+func (s *ContentService) SetContentModerationState(ctx context.Context, contentID, moderationState, actorID, reasonCode, reason string) (*models.Content, error) {
+	switch moderationState {
+	case "none", "under_review", "hidden", "policy_tombstoned", "restored":
+	default:
+		return nil, newPolicyError("invalid_moderation_state", "unsupported moderation state")
+	}
+	return s.repo.SetModerationState(ctx, contentID, moderationState, actorID, reasonCode, reason)
+}
+
+func (s *ContentService) ContentStatsForStaff(ctx context.Context) (int64, error) {
+	return s.repo.CountCreatedSince(ctx, time.Now().Add(-24*time.Hour))
 }
 
 func (s *ContentService) CanArchiveContent(ctx context.Context, contentID, actorID string) (bool, string, string, error) {

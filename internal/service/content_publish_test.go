@@ -165,6 +165,7 @@ func contentRowForTest(
 		"content_type",
 		"state",
 		"visibility",
+		"moderation_state",
 		"hero_media_asset_id",
 		"hls_url",
 		"thumbnail_url",
@@ -202,6 +203,7 @@ func contentRowForTest(
 		"video_post",
 		state,
 		"public",
+		"none",
 		"media-1",
 		"https://cdn.example.com/video/master.m3u8",
 		"https://cdn.example.com/video/thumb.jpg",
@@ -236,4 +238,4 @@ func contentRowForTest(
 	)
 }
 
-const contentSelectColumnsForTest = "content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id, hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present, audio_is_mixed_language, audio_locale_alternatives, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id, gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name, created_at, updated_at, archived_at, tombstoned_at"
+const contentSelectColumnsForTest = "content_id, creator_id, content_type, state, visibility, moderation_state, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id, hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present, audio_is_mixed_language, audio_locale_alternatives, processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id, gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name, created_at, updated_at, archived_at, tombstoned_at"

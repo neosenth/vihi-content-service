@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"github.com/jmoiron/sqlx"
@@ -26,7 +27,7 @@ func (r *ContentRepository) DB() *sqlx.DB {
 }
 
 const contentSelectColumns = `
-content_id, creator_id, content_type, state, visibility, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id,
+content_id, creator_id, content_type, state, visibility, moderation_state, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id,
 hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence,
 audio_speech_present, audio_is_mixed_language, audio_locale_alternatives,
 processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
@@ -144,6 +145,87 @@ func (r *ContentRepository) ListByCreator(ctx context.Context, creatorID, reques
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+func (r *ContentRepository) ListForReview(ctx context.Context, creatorID, searchQuery, contentType, moderationState string, limit, offset int) ([]*models.Content, int64, error) {
+	where := make([]string, 0, 4)
+	args := make([]any, 0, 6)
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if strings.TrimSpace(creatorID) != "" {
+		where = append(where, "creator_id = "+addArg(strings.TrimSpace(creatorID)))
+	}
+	if strings.TrimSpace(searchQuery) != "" {
+		p := addArg("%" + strings.TrimSpace(searchQuery) + "%")
+		where = append(where, "(content_id ILIKE "+p+" OR creator_id ILIKE "+p+" OR body_text ILIKE "+p+")")
+	}
+	if strings.TrimSpace(contentType) != "" {
+		where = append(where, "content_type = "+addArg(strings.TrimSpace(contentType)))
+	}
+	if strings.TrimSpace(moderationState) != "" {
+		where = append(where, "moderation_state = "+addArg(strings.TrimSpace(moderationState)))
+	}
+	whereSQL := ""
+	if len(where) > 0 {
+		whereSQL = " WHERE " + strings.Join(where, " AND ")
+	}
+	var total int64
+	if err := r.db.GetContext(ctx, &total, "SELECT COUNT(*) FROM contents"+whereSQL, args...); err != nil {
+		return nil, 0, err
+	}
+	limitParam := addArg(limit)
+	offsetParam := addArg(offset)
+	query := fmt.Sprintf(`SELECT %s FROM contents%s ORDER BY updated_at DESC LIMIT %s OFFSET %s`,
+		contentSelectColumns, whereSQL, limitParam, offsetParam)
+	items := []*models.Content{}
+	if err := r.db.SelectContext(ctx, &items, query, args...); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+func (r *ContentRepository) SetModerationState(ctx context.Context, contentID, moderationState, actorID, reasonCode, reason string) (*models.Content, error) {
+	query := fmt.Sprintf(`
+UPDATE contents
+SET
+  moderation_state = $2,
+  moderation_reason_code = NULLIF($4, ''),
+  moderation_reason = NULLIF($5, ''),
+  moderated_by = NULLIF($3, '')::uuid,
+  moderated_at = NOW(),
+  visibility = CASE
+    WHEN $2 IN ('hidden', 'policy_tombstoned') THEN 'hidden'
+    WHEN $2 = 'restored' THEN 'public'
+    ELSE visibility
+  END,
+  state = CASE
+    WHEN $2 = 'policy_tombstoned' THEN 'tombstoned'
+    WHEN $2 = 'restored' AND state = 'tombstoned' THEN 'live'
+    ELSE state
+  END,
+  tombstoned_at = CASE
+    WHEN $2 = 'policy_tombstoned' THEN NOW()
+    WHEN $2 = 'restored' THEN NULL
+    ELSE tombstoned_at
+  END,
+  updated_at = NOW()
+WHERE content_id = $1
+RETURNING %s`, contentSelectColumns)
+	var out models.Content
+	if err := r.db.GetContext(ctx, &out, query, contentID, moderationState, actorID, reasonCode, reason); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (r *ContentRepository) CountCreatedSince(ctx context.Context, since time.Time) (int64, error) {
+	var count int64
+	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM contents WHERE created_at >= $1`, since); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (r *ContentRepository) UpsertHeroMedia(ctx context.Context, item *models.Content) (*models.Content, error) {
