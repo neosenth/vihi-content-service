@@ -322,11 +322,15 @@ func (h *Handler) GetContentForReview(ctx context.Context, req *connect.Request[
 
 func (h *Handler) SetContentModerationState(ctx context.Context, req *connect.Request[contentv1.SetContentModerationStateRequest]) (*connect.Response[contentv1.SetContentModerationStateResponse], error) {
 	staffCtx := req.Msg.GetContext()
+	actorID := staffCtx.GetActorStaffId()
+	if actorID == "" {
+		actorID = staffCtx.GetActorUserId()
+	}
 	item, err := h.svc.SetContentModerationState(
 		ctx,
 		req.Msg.GetContentId(),
 		storageModerationStateFromProto(req.Msg.GetModerationState()),
-		staffCtx.GetActorUserId(),
+		actorID,
 		staffCtx.GetReasonCode(),
 		staffCtx.GetReason(),
 	)
