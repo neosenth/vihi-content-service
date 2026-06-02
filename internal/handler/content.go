@@ -111,7 +111,7 @@ func (h *Handler) PublishContent(ctx context.Context, req *connect.Request[conte
 	if creatorID == "" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
 	}
-	item, err := h.svc.PublishContent(ctx, req.Msg.GetContentId(), creatorID)
+	item, err := h.svc.PublishContent(ctx, req.Msg.GetContentId(), creatorID, middleware.TrustedGatewayPassiveRankGeo(req.Header()))
 	if err != nil {
 		return nil, toContentMutationError(err)
 	}

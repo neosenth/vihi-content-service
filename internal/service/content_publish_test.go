@@ -48,6 +48,7 @@ RETURNING id
 		context.Background(),
 		"content-1",
 		"creator-1",
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("PublishContent returned error: %v", err)
@@ -85,6 +86,7 @@ RETURNING id
 		context.Background(),
 		"content-1",
 		"creator-1",
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("PublishContent returned error: %v", err)
@@ -111,6 +113,7 @@ func TestPublishContentReturnsSanitizedNotFound(t *testing.T) {
 		context.Background(),
 		"missing-content",
 		"creator-1",
+		nil,
 	)
 	if err == nil {
 		t.Fatal("expected PublishContent to fail")

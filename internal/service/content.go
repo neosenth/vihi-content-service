@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -290,7 +291,11 @@ func (s *ContentService) UpdateContent(ctx context.Context, creatorID string, ms
 	return updated, nil
 }
 
-func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorID string) (*models.Content, error) {
+func (s *ContentService) PublishContent(
+	ctx context.Context,
+	contentID, creatorID string,
+	passiveRankGeo *models.ContentLifecyclePassiveRankGeoPayload,
+) (*models.Content, error) {
 	item, err := s.repo.GetByID(ctx, contentID)
 	if err != nil {
 		return nil, normalizeContentLookupError(err)
@@ -316,7 +321,7 @@ func (s *ContentService) PublishContent(ctx context.Context, contentID, creatorI
 			return nil, normalizeContentLookupError(err)
 		}
 	}
-	if err := s.enqueuePublishedLifecycleOnceTx(ctx, tx, published); err != nil {
+	if err := s.enqueuePublishedLifecycleOnceTx(ctx, tx, published, passiveRankGeo); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -541,11 +546,16 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 	return nil
 }
 
-func (s *ContentService) enqueuePublishedLifecycleOnceTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) error {
+func (s *ContentService) enqueuePublishedLifecycleOnceTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	item *models.Content,
+	passiveRankGeo *models.ContentLifecyclePassiveRankGeoPayload,
+) error {
 	if s.outboxRepo == nil || item == nil {
 		return nil
 	}
-	payload := contentLifecyclePayload(models.ContentEventPublished, item)
+	payload := publishedContentLifecyclePayload(item, passiveRankGeo)
 	if _, _, err := s.outboxRepo.EnqueueContentPublishedOnceTx(ctx, tx, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content.published lifecycle event: %w", err)
 	}
@@ -574,8 +584,68 @@ func contentLifecyclePayload(eventType string, item *models.Content) models.Cont
 		AudioLocaleAlternatives: []string(item.AudioLocaleAlternatives),
 		GigID:                   item.GigID,
 		GigStatus:               item.GigStatus,
+		SelectedLocation:        selectedLocationPayload(item),
 		UpdatedAtUnixMs:         item.UpdatedAt.UnixMilli(),
 	}
+}
+
+func publishedContentLifecyclePayload(
+	item *models.Content,
+	passiveRankGeo *models.ContentLifecyclePassiveRankGeoPayload,
+) models.ContentLifecyclePayload {
+	payload := contentLifecyclePayload(models.ContentEventPublished, item)
+	if payload.SelectedLocation == nil && isNormalPost(item) {
+		payload.PassiveRankGeo = sanitizePassiveRankGeo(passiveRankGeo)
+	}
+	return payload
+}
+
+func selectedLocationPayload(item *models.Content) *models.ContentLifecycleSelectedLocationPayload {
+	if item == nil || item.LocationLat == nil || item.LocationLng == nil {
+		return nil
+	}
+	return &models.ContentLifecycleSelectedLocationPayload{
+		Latitude:  *item.LocationLat,
+		Longitude: *item.LocationLng,
+		PlaceName: strings.TrimSpace(stringValue(item.PlaceName)),
+		PlaceID:   strings.TrimSpace(stringValue(item.PlaceID)),
+	}
+}
+
+func sanitizePassiveRankGeo(geo *models.ContentLifecyclePassiveRankGeoPayload) *models.ContentLifecyclePassiveRankGeoPayload {
+	if geo == nil || !isValidLatitude(geo.Latitude) || !isValidLongitude(geo.Longitude) {
+		return nil
+	}
+	return &models.ContentLifecyclePassiveRankGeoPayload{
+		Latitude:    geo.Latitude,
+		Longitude:   geo.Longitude,
+		City:        strings.TrimSpace(geo.City),
+		Country:     strings.TrimSpace(geo.Country),
+		CountryCode: strings.TrimSpace(geo.CountryCode),
+	}
+}
+
+func isNormalPost(item *models.Content) bool {
+	return item != nil && !strings.EqualFold(strings.TrimSpace(item.ContentType), "gig_post")
+}
+
+func isValidLatitude(value float64) bool {
+	return isFiniteCoordinate(value) && value >= -90 && value <= 90
+}
+
+func isValidLongitude(value float64) bool {
+	return isFiniteCoordinate(value) && value >= -180 && value <= 180
+}
+
+func isFiniteCoordinate(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func (s *ContentService) enqueueLocalizationUpsertTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) error {
