@@ -153,6 +153,7 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 	if len(bodyText) > maxContentBodyLength {
 		return nil, newPolicyError("invalid_content", "body text is too long")
 	}
+	clientRequestID := strings.TrimSpace(msg.GetClientRequestId())
 	item := &models.Content{
 		ContentID:             models.NewContentID(),
 		CreatorID:             creatorID,
@@ -161,6 +162,7 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		Visibility:            contentVisibilityFromProto(msg.GetVisibility()),
 		BodyText:              bodyText,
 		BodyLocale:            normalizeLocale(msg.GetSourceLocale()),
+		ClientRequestID:       clientRequestID,
 		AIAnalysisJobID:       strings.TrimSpace(msg.GetAiAnalysisJobId()),
 		AudioLocaleHint:       normalizeLocale(msg.GetAudioLocaleHint()),
 		AudioLocaleConfidence: normalizeConfidence(float64(msg.GetAudioLocaleConfidence())),
@@ -173,6 +175,18 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		Mentions: mentions,
 	}
 	applyLocation(item, msg.GetLocation())
+
+	// Idempotency: a repeated client_request_id (e.g. a retried CreateContentDraft
+	// after a dropped response) returns the existing draft instead of creating a
+	// duplicate.
+	if clientRequestID != "" {
+		if existing, err := s.repo.GetDraftByClientRequestID(ctx, creatorID, clientRequestID); err == nil && existing != nil {
+			return existing, nil
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("lookup draft by client_request_id: %w", err)
+		}
+	}
+
 	tx, err := s.repo.DB().BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin create content tx: %w", err)
@@ -180,6 +194,13 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 	defer tx.Rollback()
 	created, err := s.repo.CreateDraftTx(ctx, tx, item)
 	if err != nil {
+		// A concurrent identical request may have won the race; return the winner
+		// rather than surfacing the unique-violation.
+		if clientRequestID != "" && isUniqueViolation(err) {
+			if existing, gerr := s.repo.GetDraftByClientRequestID(ctx, creatorID, clientRequestID); gerr == nil && existing != nil {
+				return existing, nil
+			}
+		}
 		return nil, err
 	}
 	if err := s.enqueueLocalizationUpsertTx(ctx, tx, created); err != nil {
@@ -189,6 +210,16 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		return nil, fmt.Errorf("commit create content tx: %w", err)
 	}
 	return created, nil
+}
+
+// isUniqueViolation reports whether err is a Postgres unique-constraint
+// violation (SQLSTATE 23505).
+func isUniqueViolation(err error) bool {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) {
+		return pqErr.Code == "23505"
+	}
+	return false
 }
 
 func (s *ContentService) ListCreatorContent(ctx context.Context, creatorID, requestingUserID, contentType string, page, pageSize int) ([]*models.Content, int64, error) {

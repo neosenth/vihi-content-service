@@ -38,11 +38,13 @@ func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Conten
 	query := `
 INSERT INTO contents (
   content_id, creator_id, content_type, state, visibility, body_text, body_locale,
+  client_request_id,
   ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
   audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
   :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
+  :client_request_id,
   :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
   :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
@@ -55,11 +57,13 @@ func (r *ContentRepository) CreateDraftTx(ctx context.Context, tx *sqlx.Tx, item
 	query := `
 INSERT INTO contents (
   content_id, creator_id, content_type, state, visibility, body_text, body_locale,
+  client_request_id,
   ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
   audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
   :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
+  :client_request_id,
   :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
   :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
@@ -79,6 +83,17 @@ func (r *ContentRepository) GetByIDTx(ctx context.Context, tx *sqlx.Tx, contentI
 func (r *ContentRepository) GetByID(ctx context.Context, contentID string) (*models.Content, error) {
 	var item models.Content
 	if err := r.db.GetContext(ctx, &item, fmt.Sprintf(`SELECT %s FROM contents WHERE content_id = $1`, contentSelectColumns), contentID); err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+// GetDraftByClientRequestID returns the content previously created by this
+// creator under the given idempotency key, or sql.ErrNoRows if none exists.
+func (r *ContentRepository) GetDraftByClientRequestID(ctx context.Context, creatorID, clientRequestID string) (*models.Content, error) {
+	var item models.Content
+	query := fmt.Sprintf(`SELECT %s FROM contents WHERE creator_id = $1 AND client_request_id = $2 LIMIT 1`, contentSelectColumns)
+	if err := r.db.GetContext(ctx, &item, query, creatorID, clientRequestID); err != nil {
 		return nil, err
 	}
 	return &item, nil
