@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"github.com/jmoiron/sqlx"
@@ -476,22 +477,63 @@ func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limi
 	if query == "" {
 		return []*models.Content{}, 0, nil
 	}
-	tsQuery := "websearch_to_tsquery('simple', $1)"
-	where := "state = 'live' AND visibility = 'public' AND search_document @@ " + tsQuery
+
+	// $1 = prefix tsquery built from the user terms (e.g. "plumb:*" / "plumbing:* & job:*")
+	// so a partial word matches "plumbing" — the old websearch_to_tsquery('simple', q)
+	// only matched the exact lexeme, so "plumb" returned nothing.
+	// $2 = the raw query, used by a pg_trgm fuzzy fallback (body_text/gig_title % q) so
+	// near-misses like "plummbing" still surface. Both are OR'd; lexical ranks first.
+	prefixTS := buildPrefixTSQuery(query)
+	if prefixTS == "" && len([]rune(query)) < 3 {
+		// Nothing indexable (e.g. punctuation only) and too short for the fuzzy path.
+		return []*models.Content{}, 0, nil
+	}
+
+	const matchClause = `state = 'live' AND visibility = 'public' AND (
+    ($1 <> '' AND search_document @@ to_tsquery('simple', $1))
+    OR (char_length($2) >= 3 AND (body_text % $2 OR gig_title % $2))
+)`
+
 	var total int64
-	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM contents WHERE `+where, query); err != nil {
+	if err := r.db.GetContext(ctx, &total,
+		`SELECT COUNT(*) FROM contents WHERE `+matchClause, prefixTS, query); err != nil {
 		return nil, 0, err
 	}
+
 	items := []*models.Content{}
 	searchSQL := fmt.Sprintf(`
 SELECT %s FROM contents
 WHERE %s
-ORDER BY ts_rank(search_document, %s) DESC, updated_at DESC
-LIMIT $2 OFFSET $3`, contentSelectColumns, where, tsQuery)
-	if err := r.db.SelectContext(ctx, &items, searchSQL, query, limit, offset); err != nil {
+ORDER BY
+  ts_rank(search_document, to_tsquery('simple', $1)) DESC,
+  GREATEST(similarity(body_text, $2), similarity(COALESCE(gig_title, ''), $2)) DESC,
+  updated_at DESC
+LIMIT $3 OFFSET $4`, contentSelectColumns, matchClause)
+	if err := r.db.SelectContext(ctx, &items, searchSQL, prefixTS, query, limit, offset); err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+// buildPrefixTSQuery turns a free-text query into a 'simple'-config prefix tsquery
+// string: each term is stripped to letters/digits, lowercased, suffixed with ":*"
+// (prefix match), and AND-joined — e.g. "Plumbing job!" -> "plumbing:* & job:*".
+// Returns "" when no usable term remains (caller falls back to the fuzzy path).
+func buildPrefixTSQuery(query string) string {
+	fields := strings.Fields(strings.ToLower(query))
+	terms := make([]string, 0, len(fields))
+	for _, field := range fields {
+		var b strings.Builder
+		for _, r := range field {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				b.WriteRune(r)
+			}
+		}
+		if term := b.String(); term != "" {
+			terms = append(terms, term+":*")
+		}
+	}
+	return strings.Join(terms, " & ")
 }
 
 func (r *ContentRepository) ListByHashtag(ctx context.Context, hashtag string, limit, offset int) ([]*models.Content, int64, error) {
