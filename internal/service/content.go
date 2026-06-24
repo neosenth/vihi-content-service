@@ -14,7 +14,6 @@ import (
 	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
-	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
@@ -30,7 +29,6 @@ const (
 type ContentService struct {
 	repo       *repository.ContentRepository
 	outboxRepo *repository.ContentOutboxRepository
-	gigClient  *client.GigClient
 	userClient *client.UserClient
 }
 
@@ -53,8 +51,8 @@ func newPolicyError(reasonCode, message string) error {
 	}
 }
 
-func NewContentService(repo *repository.ContentRepository, outboxRepo *repository.ContentOutboxRepository, gigClient *client.GigClient, userClient *client.UserClient) *ContentService {
-	return &ContentService{repo: repo, outboxRepo: outboxRepo, gigClient: gigClient, userClient: userClient}
+func NewContentService(repo *repository.ContentRepository, outboxRepo *repository.ContentOutboxRepository, userClient *client.UserClient) *ContentService {
+	return &ContentService{repo: repo, outboxRepo: outboxRepo, userClient: userClient}
 }
 
 func (s *ContentService) GetContent(ctx context.Context, contentID string) (*models.Content, error) {
@@ -401,42 +399,6 @@ func (s *ContentService) UpsertHeroMedia(ctx context.Context, msg *contentv1.Ups
 	return updated, nil
 }
 
-func (s *ContentService) AttachGigExtension(ctx context.Context, msg *contentv1.AttachGigExtensionRequest) (*models.Content, error) {
-	gig := msg.GetGig()
-	quoteCount := gig.GetQuoteCount()
-	estimatedPrice := gig.GetEstimatedPrice()
-	acceptedPrice := gig.GetAcceptedPrice()
-	item := &models.Content{
-		ContentID:      msg.GetContentId(),
-		ContentType:    "gig_post",
-		GigID:          stringPtr(gig.GetGigId()),
-		GigTitle:       stringPtr(gig.GetTitle().GetSourceText()),
-		Currency:       stringPtr(gig.GetCurrency()),
-		EstimatedPrice: &estimatedPrice,
-		AcceptedPrice:  &acceptedPrice,
-		GigStatus:      stringPtr(gig.GetGigStatus()),
-		QuoteCount:     &quoteCount,
-		Urgency:        stringPtr(gigUrgencyToStorage(gig.GetUrgency())),
-		LocationName:   stringPtr(gig.GetLocationName()),
-	}
-	tx, err := s.repo.DB().BeginTxx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin attach gig extension tx: %w", err)
-	}
-	defer tx.Rollback()
-	updated, err := s.repo.AttachGigExtensionTx(ctx, tx, item)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.enqueueLifecycleTx(ctx, tx, models.ContentEventGigExtensionUpdate, updated); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit attach gig extension tx: %w", err)
-	}
-	return updated, nil
-}
-
 func (s *ContentService) BatchGetContentsByIDs(ctx context.Context, contentIDs []string) ([]*models.Content, error) {
 	return s.repo.BatchGetByIDs(ctx, contentIDs)
 }
@@ -519,13 +481,6 @@ func (s *ContentService) CanArchiveContent(ctx context.Context, contentID, actor
 	}
 	if item.State == "tombstoned" {
 		return false, "content_terminal", "content is already tombstoned", nil
-	}
-	if s.gigClient != nil && actorID != "" {
-		resp, err := s.gigClient.CanArchiveContent(ctx, contentID, actorID)
-		if err != nil {
-			return false, "", "", err
-		}
-		return resp.GetAllowed(), resp.GetReasonCode(), resp.GetMessage(), nil
 	}
 	return true, "ok", "content can be archived", nil
 }
@@ -613,8 +568,6 @@ func contentLifecyclePayload(eventType string, item *models.Content) models.Cont
 		AudioSpeechPresent:      item.AudioSpeechPresent,
 		AudioIsMixedLanguage:    item.AudioIsMixedLanguage,
 		AudioLocaleAlternatives: []string(item.AudioLocaleAlternatives),
-		GigID:                   item.GigID,
-		GigStatus:               item.GigStatus,
 		SelectedLocation:        selectedLocationPayload(item),
 		UpdatedAtUnixMs:         item.UpdatedAt.UnixMilli(),
 	}
@@ -657,7 +610,7 @@ func sanitizePassiveRankGeo(geo *models.ContentLifecyclePassiveRankGeoPayload) *
 }
 
 func isNormalPost(item *models.Content) bool {
-	return item != nil && !strings.EqualFold(strings.TrimSpace(item.ContentType), "gig_post")
+	return item != nil
 }
 
 func isValidLatitude(value float64) bool {
@@ -699,8 +652,6 @@ func (s *ContentService) enqueueLocalizationUpsertTx(ctx context.Context, tx *sq
 
 func contentTypeFromProto(v contentv1.ContentType) string {
 	switch v {
-	case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
-		return "gig_post"
 	case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 		return "video_post"
 	default:
@@ -785,19 +736,6 @@ func sanitizeAudioLocaleAlternatives(values []string) pq.StringArray {
 		}
 	}
 	return out
-}
-
-func gigUrgencyToStorage(value gigv1.GigUrgency) string {
-	switch value {
-	case gigv1.GigUrgency_GIG_URGENCY_REGULAR:
-		return "regular"
-	case gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY:
-		return "high_priority"
-	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
-		return "urgent"
-	default:
-		return ""
-	}
 }
 
 func sanitizeHashtags(values []string) (pq.StringArray, error) {

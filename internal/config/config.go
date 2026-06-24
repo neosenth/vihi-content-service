@@ -12,7 +12,6 @@ type Config struct {
 	Service             ServiceConfig
 	Database            DatabaseConfig
 	NATS                NATSConfig
-	GigService          GigServiceConfig
 	UserService         UserServiceConfig
 	LocalizationService LocalizationServiceConfig
 }
@@ -37,10 +36,6 @@ type DatabaseConfig struct {
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
-}
-
-type GigServiceConfig struct {
-	BaseURL string
 }
 
 type UserServiceConfig struct {
@@ -76,7 +71,6 @@ func Load() (*Config, error) {
 			},
 			InternalEndpoints: map[string]bool{
 				"/content.v1.InternalContentService/UpsertHeroMedia":                     true,
-				"/content.v1.InternalContentService/AttachGigExtension":                  true,
 				"/content.v1.InternalContentService/BatchGetContentsByIds":               true,
 				"/content.v1.InternalContentService/BatchGetContentsByHeroMediaAssetIds": true,
 				"/content.v1.InternalContentService/ListCreatorContentInternal":          true,
@@ -110,9 +104,6 @@ func Load() (*Config, error) {
 			SubjectUserEvents:         getenv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 			SubjectLocalizationUpsert: getenv("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 			SubjectLocalizationDelete: getenv("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
-		},
-		GigService: GigServiceConfig{
-			BaseURL: getenv("GIG_SERVICE_URL", "http://localhost:8011"),
 		},
 		UserService: UserServiceConfig{
 			BaseURL: getenv("USER_SERVICE_URL", "http://localhost:8001"),

@@ -36,15 +36,6 @@ type Content struct {
 	LocationLng                *float64       `db:"location_lng"`
 	PlaceName                  *string        `db:"place_name"`
 	PlaceID                    *string        `db:"place_id"`
-	GigID                      *string        `db:"gig_id"`
-	GigTitle                   *string        `db:"gig_title"`
-	Currency                   *string        `db:"currency"`
-	EstimatedPrice             *int64         `db:"estimated_price"`
-	AcceptedPrice              *int64         `db:"accepted_price"`
-	GigStatus                  *string        `db:"gig_status"`
-	QuoteCount                 *int32         `db:"quote_count"`
-	Urgency                    *string        `db:"urgency"`
-	LocationName               *string        `db:"location_name"`
 	CreatedAt                  time.Time      `db:"created_at"`
 	UpdatedAt                  time.Time      `db:"updated_at"`
 	ArchivedAt                 *time.Time     `db:"archived_at"`

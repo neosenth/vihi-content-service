@@ -44,7 +44,6 @@ func main() {
 
 	repo := repository.NewContentRepository(db)
 	outboxRepo := repository.NewContentOutboxRepository(db)
-	gigClient := client.NewGigClient(cfg.GigService.BaseURL, 5*time.Second)
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, cfg.UserService.Timeout)
 	localizationClient := client.NewLocalizationClient(cfg.LocalizationService.BaseURL, cfg.LocalizationService.Timeout)
 	publisher, err := events.NewPublisher(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectEvents, cfg.NATS.SubjectLocalizationUpsert)
@@ -64,7 +63,7 @@ func main() {
 		defer deletionWorker.Stop()
 		log.Println("account deletion worker started")
 	}
-	svc := service.NewContentService(repo, outboxRepo, gigClient, userClient)
+	svc := service.NewContentService(repo, outboxRepo, userClient)
 	h := handler.NewHandler(svc, localizationClient)
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),

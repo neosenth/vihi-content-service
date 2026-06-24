@@ -32,7 +32,6 @@ content_id, creator_id, content_type, state, visibility, moderation_state, COALE
 hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence,
 audio_speech_present, audio_is_mixed_language, audio_locale_alternatives,
 processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
-gig_id, gig_title, currency, estimated_price, accepted_price, gig_status, quote_count, urgency, location_name,
 created_at, updated_at, archived_at, tombstoned_at`
 
 func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Content) (*models.Content, error) {
@@ -432,46 +431,6 @@ RETURNING %s`, contentSelectColumns), contentID, creatorID); err != nil {
 	return &out, nil
 }
 
-func (r *ContentRepository) AttachGigExtension(ctx context.Context, item *models.Content) (*models.Content, error) {
-	query := `
-UPDATE contents
-SET
-  content_type = :content_type,
-  gig_id = :gig_id,
-  gig_title = :gig_title,
-  currency = :currency,
-  estimated_price = :estimated_price,
-  accepted_price = :accepted_price,
-  gig_status = :gig_status,
-  quote_count = :quote_count,
-  urgency = :urgency,
-  location_name = :location_name,
-  updated_at = NOW()
-WHERE content_id = :content_id
-RETURNING ` + contentSelectColumns
-	return queryNamedContent(ctx, r.db, query, item)
-}
-
-func (r *ContentRepository) AttachGigExtensionTx(ctx context.Context, tx *sqlx.Tx, item *models.Content) (*models.Content, error) {
-	query := `
-UPDATE contents
-SET
-  content_type = :content_type,
-  gig_id = :gig_id,
-  gig_title = :gig_title,
-  currency = :currency,
-  estimated_price = :estimated_price,
-  accepted_price = :accepted_price,
-  gig_status = :gig_status,
-  quote_count = :quote_count,
-  urgency = :urgency,
-  location_name = :location_name,
-  updated_at = NOW()
-WHERE content_id = :content_id
-RETURNING ` + contentSelectColumns
-	return queryNamedContent(ctx, tx, query, item)
-}
-
 func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limit, offset int) ([]*models.Content, int64, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -481,7 +440,7 @@ func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limi
 	// $1 = prefix tsquery built from the user terms (e.g. "plumb:*" / "plumbing:* & job:*")
 	// so a partial word matches "plumbing" — the old websearch_to_tsquery('simple', q)
 	// only matched the exact lexeme, so "plumb" returned nothing.
-	// $2 = the raw query, used by a pg_trgm fuzzy fallback (body_text/gig_title % q) so
+	// $2 = the raw query, used by a pg_trgm fuzzy fallback (body_text % q) so
 	// near-misses like "plummbing" still surface. Both are OR'd; lexical ranks first.
 	prefixTS := buildPrefixTSQuery(query)
 	if prefixTS == "" && len([]rune(query)) < 3 {
@@ -491,7 +450,7 @@ func (r *ContentRepository) SearchPublic(ctx context.Context, query string, limi
 
 	const matchClause = `state = 'live' AND visibility = 'public' AND (
     ($1 <> '' AND search_document @@ to_tsquery('simple', $1))
-    OR (char_length($2) >= 3 AND (body_text % $2 OR gig_title % $2))
+    OR (char_length($2) >= 3 AND body_text % $2)
 )`
 
 	var total int64
@@ -506,7 +465,7 @@ SELECT %s FROM contents
 WHERE %s
 ORDER BY
   ts_rank(search_document, to_tsquery('simple', $1)) DESC,
-  GREATEST(similarity(body_text, $2), similarity(COALESCE(gig_title, ''), $2)) DESC,
+  similarity(body_text, $2) DESC,
   updated_at DESC
 LIMIT $3 OFFSET $4`, contentSelectColumns, matchClause)
 	if err := r.db.SelectContext(ctx, &items, searchSQL, prefixTS, query, limit, offset); err != nil {

@@ -229,14 +229,6 @@ func (w *Worker) cleanupContent(ctx context.Context, userID uuid.UUID) ([]uuid.U
 		    location_lng = NULL,
 		    place_name = NULL,
 		    place_id = NULL,
-		    gig_title = NULL,
-		    currency = NULL,
-		    estimated_price = NULL,
-		    accepted_price = NULL,
-		    gig_status = NULL,
-		    quote_count = NULL,
-		    urgency = NULL,
-		    location_name = NULL,
 		    tombstoned_at = COALESCE(tombstoned_at, NOW()),
 		    updated_at = NOW()
 		WHERE creator_id = $1 AND tombstoned_at IS NULL

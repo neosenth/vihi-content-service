@@ -13,7 +13,6 @@ const (
 	ContentEventArchived           = "content.archived"
 	ContentEventTombstoned         = "content.tombstoned"
 	ContentEventHeroMediaChanged   = "content.hero_media_changed"
-	ContentEventGigExtensionUpdate = "content.gig_extension_updated"
 	ContentEventLocalizationUpsert = "vihi.localization.text.upserted.v1"
 )
 
@@ -43,8 +42,6 @@ type ContentLifecyclePayload struct {
 	AudioSpeechPresent      bool                                     `json:"audio_speech_present"`
 	AudioIsMixedLanguage    bool                                     `json:"audio_is_mixed_language"`
 	AudioLocaleAlternatives []string                                 `json:"audio_locale_alternatives,omitempty"`
-	GigID                   *string                                  `json:"gig_id,omitempty"`
-	GigStatus               *string                                  `json:"gig_status,omitempty"`
 	SelectedLocation        *ContentLifecycleSelectedLocationPayload `json:"selected_location,omitempty"`
 	PassiveRankGeo          *ContentLifecyclePassiveRankGeoPayload   `json:"passive_rank_geo,omitempty"`
 	UpdatedAtUnixMs         int64                                    `json:"updated_at_unix_ms"`

@@ -60,19 +60,6 @@ func TestPublishedContentLifecyclePayloadNormalPostUsesPassiveRankGeo(t *testing
 	}
 }
 
-func TestPublishedContentLifecyclePayloadGigPostDoesNotUsePassiveRankGeo(t *testing.T) {
-	item := lifecyclePayloadContent("gig_post")
-
-	payload := publishedContentLifecyclePayload(item, &models.ContentLifecyclePassiveRankGeoPayload{
-		Latitude:  19.076,
-		Longitude: 72.8777,
-	})
-
-	if payload.PassiveRankGeo != nil {
-		t.Fatalf("expected passive_rank_geo to be omitted for gig posts, got %+v", payload.PassiveRankGeo)
-	}
-}
-
 func lifecyclePayloadContent(contentType string) *models.Content {
 	return &models.Content{
 		ContentID:        "content-1",

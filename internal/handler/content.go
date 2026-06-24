@@ -15,7 +15,6 @@ import (
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
-	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 )
 
 const (
@@ -124,8 +123,6 @@ func (h *Handler) ListCreatorContent(ctx context.Context, req *connect.Request[c
 	contentType := ""
 	if req.Msg.ContentTypeFilter != nil {
 		switch *req.Msg.ContentTypeFilter {
-		case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
-			contentType = "gig_post"
 		case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 			contentType = "video_post"
 		}
@@ -162,12 +159,8 @@ func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[cont
 	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
-func (h *Handler) AttachGigExtension(ctx context.Context, req *connect.Request[contentv1.AttachGigExtensionRequest]) (*connect.Response[contentv1.AttachGigExtensionResponse], error) {
-	item, err := h.svc.AttachGigExtension(ctx, req.Msg)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	return connect.NewResponse(&contentv1.AttachGigExtensionResponse{Content: h.contentToProto(ctx, "", item)}), nil
+func (h *Handler) AttachEventRequestExtension(ctx context.Context, req *connect.Request[contentv1.AttachEventRequestExtensionRequest]) (*connect.Response[contentv1.AttachEventRequestExtensionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("AttachEventRequestExtension not yet implemented"))
 }
 
 func (h *Handler) BatchGetContentsByIds(ctx context.Context, req *connect.Request[contentv1.BatchGetContentsByIdsRequest]) (*connect.Response[contentv1.BatchGetContentsByIdsResponse], error) {
@@ -194,8 +187,6 @@ func (h *Handler) ListCreatorContentInternal(ctx context.Context, req *connect.R
 	contentType := ""
 	if req.Msg.ContentTypeFilter != nil {
 		switch *req.Msg.ContentTypeFilter {
-		case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
-			contentType = "gig_post"
 		case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 			contentType = "video_post"
 		}
@@ -448,34 +439,11 @@ func modelToProto(item *models.Content) *contentv1.Content {
 	if item.TombstonedAt != nil {
 		resp.TombstonedAt = item.TombstonedAt.Unix()
 	}
-	if item.GigID != nil {
-		gig := &contentv1.GigExtensionSummary{
-			GigId: *item.GigID,
-			Title: &commonv1.LocalizedText{
-				SourceText:   deref(item.GigTitle),
-				DisplayText:  deref(item.GigTitle),
-				Availability: commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
-			},
-			Currency:       deref(item.Currency),
-			EstimatedPrice: derefInt64(item.EstimatedPrice),
-			AcceptedPrice:  derefInt64(item.AcceptedPrice),
-			GigStatus:      deref(item.GigStatus),
-			QuoteCount:     derefInt32(item.QuoteCount),
-			Urgency:        storageUrgencyToProto(deref(item.Urgency)),
-			LocationName:   deref(item.LocationName),
-		}
-		resp.Gig = gig
-	}
 	return resp
 }
 
 func protoContentType(value string) contentv1.ContentType {
-	switch value {
-	case "gig_post":
-		return contentv1.ContentType_CONTENT_TYPE_GIG_POST
-	default:
-		return contentv1.ContentType_CONTENT_TYPE_VIDEO_POST
-	}
+	return contentv1.ContentType_CONTENT_TYPE_VIDEO_POST
 }
 
 func protoContentState(value string) contentv1.ContentState {
@@ -504,8 +472,6 @@ func protoContentVisibility(value string) contentv1.ContentVisibility {
 
 func storageContentTypeFromProto(value contentv1.ContentType) string {
 	switch value {
-	case contentv1.ContentType_CONTENT_TYPE_GIG_POST:
-		return "gig_post"
 	case contentv1.ContentType_CONTENT_TYPE_VIDEO_POST:
 		return "video_post"
 	default:
@@ -577,38 +543,11 @@ func deref(value *string) string {
 	return *value
 }
 
-func derefInt64(value *int64) int64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func derefInt32(value *int32) int32 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
 func derefFloat64(value *float64) float64 {
 	if value == nil {
 		return 0
 	}
 	return *value
-}
-
-func storageUrgencyToProto(value string) gigv1.GigUrgency {
-	switch value {
-	case "regular":
-		return gigv1.GigUrgency_GIG_URGENCY_REGULAR
-	case "high_priority":
-		return gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY
-	case "urgent":
-		return gigv1.GigUrgency_GIG_URGENCY_URGENT
-	default:
-		return gigv1.GigUrgency_GIG_URGENCY_UNSPECIFIED
-	}
 }
 
 func paginationResponse(page, pageSize int, total int64) *commonv1.PaginationResponse {

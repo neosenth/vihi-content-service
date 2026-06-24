@@ -11,6 +11,8 @@ import (
 	"git.xsenth.com/neosenth/vihi-gen-go/user/v1/userv1connect"
 )
 
+const serviceNameHeader = "X-Service-Name"
+
 type UserClient struct {
 	client userv1connect.InternalUserServiceClient
 }
