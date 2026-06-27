@@ -415,6 +415,7 @@ func modelToProto(item *models.Content) *contentv1.Content {
 			Availability:  commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
 		},
 		AiAnalysisJobId:       item.AIAnalysisJobID,
+		LinkedPackageId:       item.LinkedPackageID,
 		AudioLocaleHint:       item.AudioLocaleHint,
 		AudioLocaleConfidence: float32(item.AudioLocaleConfidence),
 		AudioSpeechPresent:    item.AudioSpeechPresent,

@@ -161,6 +161,7 @@ func (s *ContentService) CreateContentDraft(ctx context.Context, creatorID strin
 		BodyText:              bodyText,
 		BodyLocale:            normalizeLocale(msg.GetSourceLocale()),
 		ClientRequestID:       clientRequestID,
+		LinkedPackageID:       strings.TrimSpace(msg.GetLinkedPackageId()),
 		AIAnalysisJobID:       strings.TrimSpace(msg.GetAiAnalysisJobId()),
 		AudioLocaleHint:       normalizeLocale(msg.GetAudioLocaleHint()),
 		AudioLocaleConfidence: normalizeConfidence(float64(msg.GetAudioLocaleConfidence())),

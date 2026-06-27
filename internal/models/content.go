@@ -20,6 +20,7 @@ type Content struct {
 	BodyText                   string         `db:"body_text"`
 	BodyLocale                 string         `db:"body_locale"`
 	ClientRequestID            string         `db:"client_request_id"`
+	LinkedPackageID            string         `db:"linked_package_id"`
 	AIAnalysisJobID            string         `db:"ai_analysis_job_id"`
 	AudioLocaleHint            string         `db:"audio_locale_hint"`
 	AudioLocaleConfidence      float64        `db:"audio_locale_confidence"`

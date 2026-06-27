@@ -29,7 +29,7 @@ func (r *ContentRepository) DB() *sqlx.DB {
 
 const contentSelectColumns = `
 content_id, creator_id, content_type, state, visibility, moderation_state, COALESCE(hero_media_asset_id::text, '') AS hero_media_asset_id,
-hls_url, thumbnail_url, body_text, body_locale, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence,
+hls_url, thumbnail_url, body_text, body_locale, linked_package_id, ai_analysis_job_id, audio_locale_hint, audio_locale_confidence,
 audio_speech_present, audio_is_mixed_language, audio_locale_alternatives,
 processing_status, hashtags, mentions, location_lat, location_lng, place_name, place_id,
 created_at, updated_at, archived_at, tombstoned_at`
@@ -38,13 +38,13 @@ func (r *ContentRepository) CreateDraft(ctx context.Context, item *models.Conten
 	query := `
 INSERT INTO contents (
   content_id, creator_id, content_type, state, visibility, body_text, body_locale,
-  client_request_id,
+  client_request_id, linked_package_id,
   ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
   audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
   :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
-  :client_request_id,
+  :client_request_id, :linked_package_id,
   :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
   :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
@@ -57,13 +57,13 @@ func (r *ContentRepository) CreateDraftTx(ctx context.Context, tx *sqlx.Tx, item
 	query := `
 INSERT INTO contents (
   content_id, creator_id, content_type, state, visibility, body_text, body_locale,
-  client_request_id,
+  client_request_id, linked_package_id,
   ai_analysis_job_id, audio_locale_hint, audio_locale_confidence, audio_speech_present,
   audio_is_mixed_language, audio_locale_alternatives, hashtags, mentions,
   location_lat, location_lng, place_name, place_id, created_at, updated_at
 ) VALUES (
   :content_id, :creator_id, :content_type, :state, :visibility, :body_text, :body_locale,
-  :client_request_id,
+  :client_request_id, :linked_package_id,
   :ai_analysis_job_id, :audio_locale_hint, :audio_locale_confidence, :audio_speech_present,
   :audio_is_mixed_language, :audio_locale_alternatives, :hashtags, :mentions,
   :location_lat, :location_lng, :place_name, :place_id, NOW(), NOW()
