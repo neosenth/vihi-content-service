@@ -441,6 +441,18 @@ func (s *ContentService) GetContentsByLocation(ctx context.Context, lat, lng, ra
 	return s.repo.ListByLocation(ctx, lat, lng, radiusKm, pageSize, offset)
 }
 
+// ListRecentTakes returns recent shoppable pro Takes (content with a linked
+// package) for the Home "Watch pros at work" rail.
+func (s *ContentService) ListRecentTakes(ctx context.Context, limit, offset int) ([]*models.Content, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.repo.ListRecentTakes(ctx, limit, offset)
+}
+
 func (s *ContentService) SearchHashtags(ctx context.Context, query string, limit int) ([]*models.HashtagCount, int64, error) {
 	return s.repo.SearchHashtags(ctx, query, limit)
 }

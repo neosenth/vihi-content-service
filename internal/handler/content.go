@@ -245,6 +245,16 @@ func (h *Handler) GetContentsByLocation(ctx context.Context, req *connect.Reques
 	}), nil
 }
 
+func (h *Handler) ListRecentTakes(ctx context.Context, req *connect.Request[contentv1.ListRecentTakesRequest]) (*connect.Response[contentv1.ListRecentTakesResponse], error) {
+	items, err := h.svc.ListRecentTakes(ctx, int(req.Msg.GetLimit()), int(req.Msg.GetOffset()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&contentv1.ListRecentTakesResponse{
+		Items: h.contentsToProto(ctx, "", items),
+	}), nil
+}
+
 func (h *Handler) SearchHashtags(ctx context.Context, req *connect.Request[contentv1.SearchHashtagsRequest]) (*connect.Response[contentv1.SearchHashtagsResponse], error) {
 	items, total, err := h.svc.SearchHashtags(ctx, req.Msg.GetQuery(), int(req.Msg.GetLimit()))
 	if err != nil {

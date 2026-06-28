@@ -77,6 +77,7 @@ func Load() (*Config, error) {
 				"/content.v1.InternalContentService/SearchContents":                      true,
 				"/content.v1.InternalContentService/GetContentsByHashtag":                true,
 				"/content.v1.InternalContentService/GetContentsByLocation":               true,
+				"/content.v1.InternalContentService/ListRecentTakes":                     true,
 				"/content.v1.InternalContentService/SearchHashtags":                      true,
 				"/content.v1.InternalContentService/CanArchiveContent":                   true,
 				"/content.v1.InternalContentService/ListContentForReview":                true,

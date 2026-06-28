@@ -162,6 +162,25 @@ func (r *ContentRepository) ListByCreator(ctx context.Context, creatorID, reques
 	return items, total, nil
 }
 
+// ListRecentTakes returns recent LIVE+public shoppable pro videos (content with
+// a linked_package_id), newest first — for the Home "Watch pros at work" rail.
+func (r *ContentRepository) ListRecentTakes(ctx context.Context, limit, offset int) ([]*models.Content, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := fmt.Sprintf(`SELECT %s FROM contents
+		WHERE state = 'live' AND visibility = 'public' AND COALESCE(linked_package_id, '') <> ''
+		ORDER BY updated_at DESC LIMIT $1 OFFSET $2`, contentSelectColumns)
+	items := []*models.Content{}
+	if err := r.db.SelectContext(ctx, &items, query, limit, offset); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 func (r *ContentRepository) ListForReview(ctx context.Context, creatorID, searchQuery, contentType, moderationState string, limit, offset int) ([]*models.Content, int64, error) {
 	where := make([]string, 0, 4)
 	args := make([]any, 0, 6)
