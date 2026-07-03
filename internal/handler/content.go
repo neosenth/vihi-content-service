@@ -159,10 +159,6 @@ func (h *Handler) UpsertHeroMedia(ctx context.Context, req *connect.Request[cont
 	return connect.NewResponse(&contentv1.UpsertHeroMediaResponse{Content: h.contentToProto(ctx, "", item)}), nil
 }
 
-func (h *Handler) AttachEventRequestExtension(ctx context.Context, req *connect.Request[contentv1.AttachEventRequestExtensionRequest]) (*connect.Response[contentv1.AttachEventRequestExtensionResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("AttachEventRequestExtension not yet implemented"))
-}
-
 func (h *Handler) BatchGetContentsByIds(ctx context.Context, req *connect.Request[contentv1.BatchGetContentsByIdsRequest]) (*connect.Response[contentv1.BatchGetContentsByIdsResponse], error) {
 	items, err := h.svc.BatchGetContentsByIDs(ctx, req.Msg.GetContentIds())
 	if err != nil {
