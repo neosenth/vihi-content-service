@@ -4,11 +4,23 @@ MAIN_PATH=cmd/server/main.go
 SDK_MODULE=git.xsenth.com/neosenth/vihi-gen-go
 MIGRATIONS_PATH=migrations
 DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_content_db?sslmode=disable
+# Absorbed video domain keeps its OWN database + migration set
+VIDEO_MIGRATIONS_PATH=migrations-video
+VIDEO_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_video_db?sslmode=disable
+# Absorbed interaction domain keeps its OWN database + migration set
+INTERACTION_MIGRATIONS_PATH=migrations-interaction
+INTERACTION_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_interaction_db?sslmode=disable
+# Absorbed link domain keeps its OWN database + migration set
+LINK_MIGRATIONS_PATH=migrations-link
+LINK_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_share_link_db?sslmode=disable
 DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-content-service
 
 .PHONY: all build run update-sdk tidy clean help test test-cover \
         migrate-up migrate-down migrate-status migrate-create migrate-force migrate-version \
         migrate-install migrate-up-one migrate-down-all migrate-drop migrate-goto \
+        migrate-video-up migrate-video-down migrate-video-status \
+        migrate-interaction-up migrate-interaction-down migrate-interaction-status \
+        migrate-link-up migrate-link-down migrate-link-status \
         dev deps fmt lint docker-build tag tag-patch tag-minor tag-major
 
 # Default target: show help
@@ -140,6 +152,48 @@ migrate-drop: ## Drop everything in the database (WARNING: destructive)
 	@read -p "Are you sure? [y/N] " confirm && [ "$$confirm" = "y" ] || exit 1
 	migrate -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" drop -f
 	@echo "Database dropped."
+
+migrate-video-up: ## Apply all pending VIDEO-domain migrations (own DB)
+	@echo "Applying video migrations..."
+	migrate -path $(VIDEO_MIGRATIONS_PATH) -database "$(VIDEO_DATABASE_URL)" up
+	@echo "Video migrations applied successfully."
+
+migrate-video-down: ## Rollback the last VIDEO-domain migration
+	@echo "Rolling back last video migration..."
+	migrate -path $(VIDEO_MIGRATIONS_PATH) -database "$(VIDEO_DATABASE_URL)" down 1
+	@echo "Video migration rolled back successfully."
+
+migrate-video-status: ## Show current VIDEO-domain migration version
+	@echo "Current video migration version:"
+	@migrate -path $(VIDEO_MIGRATIONS_PATH) -database "$(VIDEO_DATABASE_URL)" version 2>&1 || true
+
+migrate-interaction-up: ## Apply all pending INTERACTION-domain migrations (own DB)
+	@echo "Applying interaction migrations..."
+	migrate -path $(INTERACTION_MIGRATIONS_PATH) -database "$(INTERACTION_DATABASE_URL)" up
+	@echo "Interaction migrations applied successfully."
+
+migrate-interaction-down: ## Rollback the last INTERACTION-domain migration
+	@echo "Rolling back last interaction migration..."
+	migrate -path $(INTERACTION_MIGRATIONS_PATH) -database "$(INTERACTION_DATABASE_URL)" down 1
+	@echo "Interaction migration rolled back successfully."
+
+migrate-interaction-status: ## Show current INTERACTION-domain migration version
+	@echo "Current interaction migration version:"
+	@migrate -path $(INTERACTION_MIGRATIONS_PATH) -database "$(INTERACTION_DATABASE_URL)" version 2>&1 || true
+
+migrate-link-up: ## Apply all pending LINK-domain migrations (own DB)
+	@echo "Applying link migrations..."
+	migrate -path $(LINK_MIGRATIONS_PATH) -database "$(LINK_DATABASE_URL)" up
+	@echo "Link migrations applied successfully."
+
+migrate-link-down: ## Rollback the last LINK-domain migration
+	@echo "Rolling back last link migration..."
+	migrate -path $(LINK_MIGRATIONS_PATH) -database "$(LINK_DATABASE_URL)" down 1
+	@echo "Link migration rolled back successfully."
+
+migrate-link-status: ## Show current LINK-domain migration version
+	@echo "Current link migration version:"
+	@migrate -path $(LINK_MIGRATIONS_PATH) -database "$(LINK_DATABASE_URL)" version 2>&1 || true
 
 migrate-goto: ## Migrate to a specific version (usage: make migrate-goto VERSION=2)
 	@if [ -z "$(VERSION)" ]; then \

@@ -24,6 +24,16 @@ type ServiceConfig struct {
 	PublicEndpoints   map[string]bool
 	InternalEndpoints map[string]bool
 	EnableReflection  bool
+
+	// HTTP server hardening. This merged binary serves PUBLIC vihi.now link
+	// traffic, so it applies the link domain's deployed timeout profile.
+	// Env names and defaults mirror the standalone vihi-link-service config
+	// (SERVICE_READ_TIMEOUT etc.), so its deployed values carry over as-is.
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ReadHeaderTimeout time.Duration
+	MaxHeaderBytes    int
 }
 
 type DatabaseConfig struct {
@@ -86,6 +96,12 @@ func Load() (*Config, error) {
 				"/content.v1.InternalContentService/GetContentStatsForStaff":             true,
 			},
 			EnableReflection: getenvBool("SERVICE_ENABLE_REFLECTION", true),
+			// Defaults match the link domain's standalone deployed profile.
+			ReadTimeout:       getenvDuration("SERVICE_READ_TIMEOUT", 10*time.Second),
+			WriteTimeout:      getenvDuration("SERVICE_WRITE_TIMEOUT", 15*time.Second),
+			IdleTimeout:       getenvDuration("SERVICE_IDLE_TIMEOUT", 60*time.Second),
+			ReadHeaderTimeout: getenvDuration("SERVICE_READ_HEADER_TIMEOUT", 10*time.Second),
+			MaxHeaderBytes:    getenvInt("SERVICE_MAX_HEADER_BYTES", 1<<20),
 		},
 		Database: DatabaseConfig{
 			Host:            getenv("DB_HOST", "localhost"),
@@ -114,6 +130,10 @@ func Load() (*Config, error) {
 			BaseURL: getenv("LOCALIZATION_SERVICE_URL", "http://localhost:8021"),
 			Timeout: getenvDuration("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
 		},
+	}
+	// Same guard the standalone link config enforced on its server profile.
+	if cfg.Service.MaxHeaderBytes < 1024 {
+		return nil, fmt.Errorf("SERVICE_MAX_HEADER_BYTES must be >= 1024")
 	}
 	return cfg, nil
 }

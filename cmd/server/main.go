@@ -19,9 +19,14 @@ import (
 	"git.xsenth.com/neosenth/vihi-content-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/events"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/handler"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/interaction"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/link"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/metrics"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/readiness"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/video"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"golang.org/x/net/http2"
@@ -75,8 +80,49 @@ func main() {
 	mux.Handle(contentPath, contentHandler)
 	mux.Handle(internalPath, internalHandler)
 
+	// Absorbed video domain: own config, own database pool, own auth
+	// interceptor and NATS wiring, mounted on the same mux.
+	videoModule, err := video.Setup(appCtx, mux)
+	if err != nil {
+		log.Fatalf("setup video domain: %v", err)
+	}
+	defer videoModule.Close()
+
+	// Absorbed interaction domain: own config, own database pool, own auth
+	// interceptor, outbox dispatcher and NATS wiring, mounted on the same mux.
+	interactionModule, err := interaction.Setup(appCtx, mux)
+	if err != nil {
+		log.Fatalf("setup interaction domain: %v", err)
+	}
+	defer interactionModule.Close()
+
+	// Absorbed link domain (plain HTTP, no proto): own config, own database
+	// pool, Redis preview cache and NATS wiring; its handler is mounted ONLY
+	// on its actual route set (/s/, /v/, /u/, /api/short-links,
+	// /.well-known/*, /stores/*, /public/*, /favicon.ico) — never as a "/"
+	// fallback, so unmatched paths 404 and /metrics stays this process's own
+	// combined handler below.
+	linkModule, err := link.Setup(appCtx, mux)
+	if err != nil {
+		log.Fatalf("setup link domain: %v", err)
+	}
+	defer linkModule.Close()
+
+	// Single /metrics endpoint: content's own gauges (content_service_*)
+	// plus every absorbed domain that exposes metrics (currently only the
+	// link domain's hand-rolled share_link_* exposition; video/interaction
+	// expose none).
+	metricsRegistry := metrics.New()
+	metricsRegistry.AddExposer(linkModule.MetricsExposition())
+	mux.Handle("/metrics", metricsRegistry)
+
 	if cfg.Service.EnableReflection {
-		reflector := grpcreflect.NewStaticReflector(handler.ContentServiceName, handler.InternalContentServiceName)
+		reflectionNames := append(
+			[]string{handler.ContentServiceName, handler.InternalContentServiceName},
+			video.ReflectionServiceNames...,
+		)
+		reflectionNames = append(reflectionNames, interaction.ReflectionServiceNames...)
+		reflector := grpcreflect.NewStaticReflector(reflectionNames...)
 		mux.Handle(grpcreflect.NewHandlerV1(reflector))
 		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
 	}
@@ -86,19 +132,45 @@ func main() {
 		_, _ = w.Write([]byte("OK"))
 	})
 	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
-		checks := []readinessCheck{
-			readyCheck("database", pingReady(r.Context(), db.PingContext)),
+		// Database checks are HARD (one binary, shared fate); every Redis
+		// check the modules report is SOFT: degraded is logged + exported as
+		// a gauge on /metrics but never fails readiness (mirroring how
+		// feed-service treats Redis as a soft dependency).
+		checks := []readiness.Check{
+			{Name: "database", Err: pingReady(r.Context(), db.PingContext)()},
 		}
-		writeReadiness(w, checks)
+		checks = append(checks, videoModule.ReadyChecks(r.Context())...)
+		checks = append(checks, interactionModule.ReadyChecks(r.Context())...)
+		checks = append(checks, linkModule.ReadyChecks(r.Context())...)
+		for _, check := range checks {
+			if !check.Soft {
+				continue
+			}
+			degraded := check.Err != nil
+			metricsRegistry.SetDegraded(check.Name, degraded)
+			if degraded {
+				log.Printf("readiness: soft dependency degraded (not failing /ready): %s: %v", check.Name, check.Err)
+			}
+		}
+		result := readiness.Evaluate(checks)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(result.HTTPStatus)
+		_ = json.NewEncoder(w).Encode(readinessResponse{Status: result.Status, Checks: result.Checks})
 	})
 
+	// Full timeout profile of the link domain's deployed standalone config
+	// (this merged server now fronts PUBLIC vihi.now link traffic). Setting
+	// WriteTimeout is safe: the content/video/interaction gen-go connect
+	// handlers register unary RPCs only — no server/bidi streaming handlers
+	// exist — so no long-lived response streams can be cut off.
 	server := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Service.Host, cfg.Service.Port),
 		Handler:           h2c.NewHandler(mux, &http2.Server{}),
-		ReadHeaderTimeout: 30 * time.Second,
-		ReadTimeout:       0,
-		WriteTimeout:      0,
-		IdleTimeout:       30 * time.Minute,
+		ReadTimeout:       cfg.Service.ReadTimeout,
+		WriteTimeout:      cfg.Service.WriteTimeout,
+		IdleTimeout:       cfg.Service.IdleTimeout,
+		ReadHeaderTimeout: cfg.Service.ReadHeaderTimeout,
+		MaxHeaderBytes:    cfg.Service.MaxHeaderBytes,
 	}
 
 	go func() {
@@ -119,22 +191,9 @@ func main() {
 	}
 }
 
-type readinessCheck struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
-	Detail string `json:"detail,omitempty"`
-}
-
 type readinessResponse struct {
-	Status string           `json:"status"`
-	Checks []readinessCheck `json:"checks"`
-}
-
-func readyCheck(name string, fn func() error) readinessCheck {
-	if err := fn(); err != nil {
-		return readinessCheck{Name: name, Status: "fail", Detail: err.Error()}
-	}
-	return readinessCheck{Name: name, Status: "ok"}
+	Status string                  `json:"status"`
+	Checks []readiness.CheckResult `json:"checks"`
 }
 
 func pingReady(ctx context.Context, fn func(context.Context) error) func() error {
@@ -160,19 +219,4 @@ func checkHTTPDependency(ctx context.Context, baseURL string) error {
 		return fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-func writeReadiness(w http.ResponseWriter, checks []readinessCheck) {
-	status := http.StatusOK
-	body := readinessResponse{Status: "ok", Checks: checks}
-	for _, check := range checks {
-		if check.Status != "ok" {
-			status = http.StatusServiceUnavailable
-			body.Status = "fail"
-			break
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

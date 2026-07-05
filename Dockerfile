@@ -46,11 +46,24 @@ WORKDIR /app
 # Copy binary from builder
 COPY --from=builder /build/server .
 
-# Copy migrations
+# Static assets served by the absorbed link domain (/public/*, favicon,
+# .well-known fallbacks); the handler resolves them relative to the workdir.
+COPY --from=builder /build/public ./public
+
+# Copy migrations (one directory per absorbed domain database)
 COPY --from=builder /build/migrations ./migrations
+COPY --from=builder /build/migrations-video ./migrations-video
+COPY --from=builder /build/migrations-interaction ./migrations-interaction
+COPY --from=builder /build/migrations-link ./migrations-link
 
 # Copy migrate binary
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
+
+# Copy the all-domains migration runner (invoke via MIGRATION_COMMAND=/app/migrate-all.sh
+# from the migrate init container; runs content migrations against the content DB
+# and video migrations against the video DB)
+COPY --from=builder /build/scripts/migrate-all.sh ./migrate-all.sh
+RUN chmod 755 /app/migrate-all.sh
 
 # Change ownership
 RUN chown -R vihi:vihi /app
