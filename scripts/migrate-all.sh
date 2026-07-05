@@ -4,6 +4,7 @@
 #   /app/migrations-video        -> video DB       (VIDEO_DB_* env, vihi_video_db)
 #   /app/migrations-interaction  -> interaction DB (INTERACTION_DB_* env, vihi_interaction_db)
 #   /app/migrations-link         -> link DB        (LINK_DB_* env, vihi_share_link_db)
+#   /app/migrations-feed         -> feed DB        (FEED_DB_* env, vihi_feed_db)
 #
 # Intended to be invoked by the migrate init container via
 #   MIGRATION_COMMAND=/app/migrate-all.sh
@@ -68,5 +69,14 @@ run_set "link" "/app/migrations-link" \
   "${LINK_DB_SSLMODE:-${DB_SSLMODE:-disable}}" \
   "${LINK_DB_USER:?LINK_DB_USER is required}" \
   "${LINK_DB_PASSWORD:?LINK_DB_PASSWORD is required}"
+
+# Absorbed feed domain (keeps its OWN database).
+run_set "feed" "/app/migrations-feed" \
+  "${FEED_DB_HOST:-${DB_HOST}}" \
+  "${FEED_DB_PORT:-${DB_PORT:-5432}}" \
+  "${FEED_DB_NAME:-vihi_feed_db}" \
+  "${FEED_DB_SSLMODE:-${DB_SSLMODE:-disable}}" \
+  "${FEED_DB_USER:?FEED_DB_USER is required}" \
+  "${FEED_DB_PASSWORD:?FEED_DB_PASSWORD is required}"
 
 echo "=== All migration sets complete ==="

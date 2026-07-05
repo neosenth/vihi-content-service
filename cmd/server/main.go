@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/events"
+	"git.xsenth.com/neosenth/vihi-content-service/internal/feed"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/interaction"
 	"git.xsenth.com/neosenth/vihi-content-service/internal/link"
@@ -56,16 +58,20 @@ func main() {
 		log.Fatalf("create content event publisher: %v", err)
 	}
 	defer publisher.Close()
+	// Content's own outbox dispatcher and account-deletion worker only talk to
+	// the database and NATS (never back into this process), so they may start
+	// before the HTTP listener, exactly like the standalone content-service.
+	// They are still STOPPED before the HTTP drain on shutdown (see below).
 	dispatcher := service.NewContentOutboxDispatcher(outboxRepo, publisher)
 	dispatcher.Start()
-	defer dispatcher.Stop()
 	appCtx, appCancel := context.WithCancel(context.Background())
 	defer appCancel()
 	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents, cfg.NATS.SubjectLocalizationDelete)
+	deletionWorkerStarted := false
 	if err := deletionWorker.Start(appCtx); err != nil {
 		log.Printf("account deletion worker disabled: %v", err)
 	} else {
-		defer deletionWorker.Stop()
+		deletionWorkerStarted = true
 		log.Println("account deletion worker started")
 	}
 	svc := service.NewContentService(repo, outboxRepo, userClient)
@@ -81,12 +87,14 @@ func main() {
 	mux.Handle(internalPath, internalHandler)
 
 	// Absorbed video domain: own config, own database pool, own auth
-	// interceptor and NATS wiring, mounted on the same mux.
+	// interceptor and NATS wiring, mounted on the same mux. Setup only wires
+	// resources and handlers; consumers start after the listener (see
+	// StartConsumers below), and modules are closed explicitly during the
+	// ordered shutdown sequence at the bottom of main.
 	videoModule, err := video.Setup(appCtx, mux)
 	if err != nil {
 		log.Fatalf("setup video domain: %v", err)
 	}
-	defer videoModule.Close()
 
 	// Absorbed interaction domain: own config, own database pool, own auth
 	// interceptor, outbox dispatcher and NATS wiring, mounted on the same mux.
@@ -94,7 +102,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("setup interaction domain: %v", err)
 	}
-	defer interactionModule.Close()
 
 	// Absorbed link domain (plain HTTP, no proto): own config, own database
 	// pool, Redis preview cache and NATS wiring; its handler is mounted ONLY
@@ -106,14 +113,31 @@ func main() {
 	if err != nil {
 		log.Fatalf("setup link domain: %v", err)
 	}
-	defer linkModule.Close()
+
+	// Absorbed feed domain (which itself carries the absorbed search lane):
+	// own config, own database pool (vihi_feed_db), own Redis keyspace, NATS
+	// events consumers + two account-deletion participants, feed-ml client,
+	// and its own feed/search interceptor chains, mounted on the same mux
+	// (feed.v1.FeedService, feed.v1.InternalFeedService,
+	// search.v1.SearchService).
+	feedModule, err := feed.Setup(appCtx, mux)
+	if err != nil {
+		log.Fatalf("setup feed domain: %v", err)
+	}
+
+	modules := []interface {
+		StartConsumers(context.Context)
+		StopConsumers()
+		Close()
+	}{videoModule, interactionModule, linkModule, feedModule}
 
 	// Single /metrics endpoint: content's own gauges (content_service_*)
-	// plus every absorbed domain that exposes metrics (currently only the
-	// link domain's hand-rolled share_link_* exposition; video/interaction
-	// expose none).
+	// plus every absorbed domain that exposes metrics (the link domain's
+	// hand-rolled share_link_* exposition and the feed domain's Prometheus
+	// feed_*/search_* metrics; video/interaction expose none).
 	metricsRegistry := metrics.New()
 	metricsRegistry.AddExposer(linkModule.MetricsExposition())
+	metricsRegistry.AddExposer(feedModule.MetricsExposition())
 	mux.Handle("/metrics", metricsRegistry)
 
 	if cfg.Service.EnableReflection {
@@ -122,6 +146,7 @@ func main() {
 			video.ReflectionServiceNames...,
 		)
 		reflectionNames = append(reflectionNames, interaction.ReflectionServiceNames...)
+		reflectionNames = append(reflectionNames, feed.ReflectionServiceNames...)
 		reflector := grpcreflect.NewStaticReflector(reflectionNames...)
 		mux.Handle(grpcreflect.NewHandlerV1(reflector))
 		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
@@ -142,6 +167,7 @@ func main() {
 		checks = append(checks, videoModule.ReadyChecks(r.Context())...)
 		checks = append(checks, interactionModule.ReadyChecks(r.Context())...)
 		checks = append(checks, linkModule.ReadyChecks(r.Context())...)
+		checks = append(checks, feedModule.ReadyChecks(r.Context())...)
 		for _, check := range checks {
 			if !check.Soft {
 				continue
@@ -173,21 +199,61 @@ func main() {
 		MaxHeaderBytes:    cfg.Service.MaxHeaderBytes,
 	}
 
+	// Listen explicitly so the module consumers below only start once the
+	// socket is accepting connections (mirrors vihi-user-service): the feed
+	// domain's JetStream consumers and projection backfill call this same
+	// binary's endpoints over loopback immediately, so consuming events before
+	// the server listens would fail every in-process call.
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
 	go func() {
 		log.Printf("vihi-content-service listening on %s", server.Addr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %v", err)
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("serve: %v", err)
 		}
 	}()
+
+	// HTTP listener is accepting: start EVERY module's NATS consumers and
+	// background workers. Only the feed domain's consumers/backfill actually
+	// loop back into this process, but gating all module consumer-starts on
+	// the listener keeps startup uniform. The dedicated workers context lets
+	// them be cancelled BEFORE the HTTP server drains on shutdown.
+	workersCtx, workersCancel := context.WithCancel(appCtx)
+	defer workersCancel()
+	for _, m := range modules {
+		m.StartConsumers(workersCtx)
+	}
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
+	log.Println("shutting down: stopping consumers/workers before draining HTTP")
 
+	// 1) Stop all consumers/workers FIRST (bounded), so no in-flight event
+	//    handler issues loopback calls into a draining server (mirrors the
+	//    user-service stop-workers-then-drain fix).
+	workersCancel()
+	dispatcher.Stop()
+	if deletionWorkerStarted {
+		deletionWorker.Stop()
+	}
+	for _, m := range modules {
+		m.StopConsumers()
+	}
+
+	// 2) Drain the HTTP server.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil {
 		log.Printf("shutdown: %v", err)
+	}
+
+	// 3) Close module pools/connections (content's own db/publisher close via
+	//    the defers at the top of main).
+	for _, m := range modules {
+		m.Close()
 	}
 }
 

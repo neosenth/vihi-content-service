@@ -149,7 +149,12 @@ func Load() (*Config, error) {
 			SentinelAddrs:    getEnvSlice("REDIS_SENTINEL_ADDRS", nil),
 			Password:         getEnv("REDIS_PASSWORD", ""),
 			SentinelPassword: getEnv("REDIS_SENTINEL_PASSWORD", ""),
-			DB:               getEnvInt("REDIS_DB", 0),
+			// VIDEO_REDIS_DB selects the video domain's logical Redis DB. It
+			// intentionally does NOT fall back to the shared REDIS_DB (the
+			// domains had divergent standalone defaults, so a shared value
+			// would silently move keyspaces); the default matches the
+			// standalone video-service default (0).
+			DB: getEnvInt("VIDEO_REDIS_DB", 0),
 			// VIDEO_REDIS_KEY_PREFIX keeps the video domain's cache namespace
 			// distinct inside the merged binary. It intentionally does NOT
 			// fall back to the shared REDIS_KEY_PREFIX (which the content

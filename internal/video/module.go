@@ -46,8 +46,10 @@ type Module struct {
 }
 
 // Setup loads the video domain configuration, opens its own database pool,
-// connects Redis/S3/NATS, starts the account-deletion consumer, and mounts
-// the video connect handlers (with the video auth interceptor) on mux.
+// connects Redis/S3/NATS, and mounts the video connect handlers (with the
+// video auth interceptor) on mux. The account-deletion consumer is only
+// CONSTRUCTED here; it starts in StartConsumers, once the merged binary's
+// HTTP listener is accepting connections.
 func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -173,14 +175,8 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 
 	// Account deletion consumer keeps its exact durable name
 	// (vihi-video-service-account-deletion) and saga service_name ("video").
-	deletionWorker := accountdeletion.NewWorker(db, s3Client, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.UserEventSubject)
-	if err := deletionWorker.Start(appCtx); err != nil {
-		slog.Warn("video domain: account deletion worker disabled", "error", err)
-	} else {
-		m.deletionWorker = deletionWorker
-		m.deletionOK = true
-		slog.Info("video domain: account deletion worker started")
-	}
+	// Constructed here, started in StartConsumers (post-listen).
+	m.deletionWorker = accountdeletion.NewWorker(db, s3Client, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.UserEventSubject)
 
 	// Handlers with the video domain's own auth interceptor.
 	videoHandler := handler.NewVideoServiceHandler(videoService)
@@ -195,6 +191,29 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	mux.Handle(internalPath, internalH)
 
 	return m, nil
+}
+
+// StartConsumers starts the video domain's NATS consumers. It must only be
+// called once the merged binary's HTTP listener is accepting connections
+// (uniform post-listen consumer start across all absorbed domains).
+func (m *Module) StartConsumers(ctx context.Context) {
+	if m.deletionWorker != nil {
+		if err := m.deletionWorker.Start(ctx); err != nil {
+			slog.Warn("video domain: account deletion worker disabled", "error", err)
+		} else {
+			m.deletionOK = true
+			slog.Info("video domain: account deletion worker started")
+		}
+	}
+}
+
+// StopConsumers stops the video domain's NATS consumers. Idempotent; called
+// BEFORE the HTTP server drains on shutdown.
+func (m *Module) StopConsumers() {
+	if m.deletionWorker != nil && m.deletionOK {
+		m.deletionWorker.Stop()
+		m.deletionOK = false
+	}
 }
 
 // ReadyChecks returns readiness probes for the video domain's dependencies.
@@ -217,11 +236,10 @@ func (m *Module) ReadyChecks(ctx context.Context) []readiness.Check {
 	return append(checks, redisCheck)
 }
 
-// Close tears down the video domain's resources.
+// Close tears down the video domain's resources (consumers first, then
+// connections/pools).
 func (m *Module) Close() {
-	if m.deletionWorker != nil && m.deletionOK {
-		m.deletionWorker.Stop()
-	}
+	m.StopConsumers()
 	if m.natsPublisher != nil {
 		m.natsPublisher.Close()
 	}

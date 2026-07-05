@@ -45,6 +45,7 @@ type Module struct {
 	publisher              *events.Publisher
 	contentInvalidations   *events.InvalidationConsumer
 	userInvalidations      *events.InvalidationConsumer
+	invalidationsStarted   bool
 	deletionWorker         *accountdeletion.Worker
 	deletionOK             bool
 	contentTombstoneWorker *accountdeletion.ContentTombstoneWorker
@@ -82,12 +83,14 @@ func MountRoutes(mux *http.ServeMux, h http.Handler) {
 }
 
 // Setup loads the link domain configuration, opens its own database pool
-// (vihi_share_link_db), connects Redis/NATS, starts the cache-invalidation
-// consumers and the account-deletion/content-tombstone workers, and mounts
-// the link HTTP handler on its exact route set (/s/, /v/, /u/,
-// /api/short-links, /.well-known/*, /stores/*, /public/*, /favicon.ico) —
-// NOT as a "/" fallback, so unmatched paths 404 at the mux and /metrics,
-// /health and /ready remain the content process's own handlers.
+// (vihi_share_link_db), connects Redis/NATS, and mounts the link HTTP handler
+// on its exact route set (/s/, /v/, /u/, /api/short-links, /.well-known/*,
+// /stores/*, /public/*, /favicon.ico) — NOT as a "/" fallback, so unmatched
+// paths 404 at the mux and /metrics, /health and /ready remain the content
+// process's own handlers. The cache-invalidation consumers and the
+// account-deletion/content-tombstone workers are only CONSTRUCTED here; they
+// start in StartConsumers, once the merged binary's HTTP listener is
+// accepting connections.
 func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -129,33 +132,20 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 
 	// Cache-invalidation consumers keep their exact durable names derived
 	// from the "link-service" base: link-service-content-cache-invalidator
-	// and link-service-user-cache-invalidator.
+	// and link-service-user-cache-invalidator. Constructed here (this
+	// connects and subscribes), started in StartConsumers (post-listen).
 	m.contentInvalidations = events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents, cfg.NATS.Durable, cache)
-	m.contentInvalidations.Start()
 	m.userInvalidations = events.NewInvalidationConsumer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents, cfg.NATS.Durable, cache)
-	m.userInvalidations.Start()
 
 	// Account-deletion saga consumer keeps durable
 	// vihi-link-service-account-deletion and saga service_name "link_service".
-	deletionWorker := accountdeletion.NewWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents)
-	if err := deletionWorker.Start(appCtx); err != nil {
-		slog.Warn("link domain: account deletion worker disabled", "error", err)
-	} else {
-		m.deletionWorker = deletionWorker
-		m.deletionOK = true
-		slog.Info("link domain: account deletion worker started")
-	}
+	// Constructed here, started in StartConsumers.
+	m.deletionWorker = accountdeletion.NewWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectUserEvents)
 
 	// Content-tombstone cleanup consumer keeps durable
-	// vihi-link-service-content-tombstone-cleanup.
-	contentTombstoneWorker := accountdeletion.NewContentTombstoneWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents)
-	if err := contentTombstoneWorker.Start(appCtx); err != nil {
-		slog.Warn("link domain: content tombstone share-link cleanup worker disabled", "error", err)
-	} else {
-		m.contentTombstoneWorker = contentTombstoneWorker
-		m.tombstoneOK = true
-		slog.Info("link domain: content tombstone share-link cleanup worker started")
-	}
+	// vihi-link-service-content-tombstone-cleanup. Constructed here, started
+	// in StartConsumers.
+	m.contentTombstoneWorker = accountdeletion.NewContentTombstoneWorker(pool, cache, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.SubjectContentEvents)
 
 	metricsCollector := metrics.New()
 	m.metrics = metricsCollector
@@ -170,6 +160,58 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	slog.Info("link domain: HTTP routes mounted", "base_url", cfg.Share.BaseURL, "routes", routePatterns)
 
 	return m, nil
+}
+
+// StartConsumers starts the link domain's NATS consumers (cache invalidators,
+// account-deletion saga participant, content-tombstone cleanup). It must only
+// be called once the merged binary's HTTP listener is accepting connections
+// (uniform post-listen consumer start across all absorbed domains).
+func (m *Module) StartConsumers(ctx context.Context) {
+	if m.contentInvalidations != nil {
+		m.contentInvalidations.Start()
+	}
+	if m.userInvalidations != nil {
+		m.userInvalidations.Start()
+	}
+	m.invalidationsStarted = true
+	if m.deletionWorker != nil {
+		if err := m.deletionWorker.Start(ctx); err != nil {
+			slog.Warn("link domain: account deletion worker disabled", "error", err)
+		} else {
+			m.deletionOK = true
+			slog.Info("link domain: account deletion worker started")
+		}
+	}
+	if m.contentTombstoneWorker != nil {
+		if err := m.contentTombstoneWorker.Start(ctx); err != nil {
+			slog.Warn("link domain: content tombstone share-link cleanup worker disabled", "error", err)
+		} else {
+			m.tombstoneOK = true
+			slog.Info("link domain: content tombstone share-link cleanup worker started")
+		}
+	}
+}
+
+// StopConsumers stops the link domain's NATS consumers. Idempotent; called
+// BEFORE the HTTP server drains on shutdown.
+func (m *Module) StopConsumers() {
+	if m.invalidationsStarted {
+		if m.contentInvalidations != nil {
+			m.contentInvalidations.Stop()
+		}
+		if m.userInvalidations != nil {
+			m.userInvalidations.Stop()
+		}
+		m.invalidationsStarted = false
+	}
+	if m.deletionWorker != nil && m.deletionOK {
+		m.deletionWorker.Stop()
+		m.deletionOK = false
+	}
+	if m.contentTombstoneWorker != nil && m.tombstoneOK {
+		m.contentTombstoneWorker.Stop()
+		m.tombstoneOK = false
+	}
 }
 
 // MetricsExposition returns the link domain's plain-text metrics writer
@@ -203,20 +245,10 @@ func (m *Module) ReadyChecks(ctx context.Context) []readiness.Check {
 	return checks
 }
 
-// Close tears down the link domain's resources.
+// Close tears down the link domain's resources (consumers first, then
+// connections/pools).
 func (m *Module) Close() {
-	if m.contentInvalidations != nil {
-		m.contentInvalidations.Stop()
-	}
-	if m.userInvalidations != nil {
-		m.userInvalidations.Stop()
-	}
-	if m.deletionWorker != nil && m.deletionOK {
-		m.deletionWorker.Stop()
-	}
-	if m.contentTombstoneWorker != nil && m.tombstoneOK {
-		m.contentTombstoneWorker.Stop()
-	}
+	m.StopConsumers()
 	if m.publisher != nil {
 		m.publisher.Close()
 	}

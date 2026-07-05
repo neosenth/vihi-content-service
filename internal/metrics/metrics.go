@@ -1,10 +1,12 @@
 // Package metrics owns the merged content-service binary's single /metrics
-// endpoint. None of the absorbed domains use a Prometheus client library:
-// the link domain hand-rolls a plain-text exposition (share_link_*) and the
-// video/interaction domains expose no metrics at all, so instead of a
-// prometheus.Gatherer this registry concatenates plain-text expositions:
-// content's own gauges first (content_service_*), then each registered
-// domain exposer (e.g. the link domain's share_link_* counters).
+// endpoint. The registry concatenates plain-text expositions rather than
+// wrapping a single prometheus.Gatherer: content's own gauges come first
+// (content_service_*), then each registered domain exposer — the link
+// domain's hand-rolled share_link_* counters and the feed domain's
+// Prometheus-gathered exposition (feed_*/search_* plus the default
+// registry's process/go collectors, rendered via prometheus.DefaultGatherer
+// in the feed module's MetricsExposition). The video/interaction domains
+// expose no metrics.
 package metrics
 
 import (
