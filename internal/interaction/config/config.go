@@ -129,16 +129,7 @@ func Load() (*Config, error) {
 			SentinelAddrs:    getEnvSlice("REDIS_SENTINEL_ADDRS", nil),
 			Password:         getEnv("REDIS_PASSWORD", ""),
 			SentinelPassword: getEnv("REDIS_SENTINEL_PASSWORD", ""),
-			// INTERACTION_REDIS_DB selects the interaction domain's logical
-			// Redis DB. It intentionally does NOT fall back to the shared
-			// REDIS_DB (the domains had divergent standalone defaults — this
-			// one is 1 while every other domain defaults to 0 — so a shared
-			// value would silently move keyspaces); the default matches the
-			// standalone interaction-service code default (1). NOTE: the
-			// deployed standalone service explicitly set REDIS_DB=0, so the
-			// merged deployment must set INTERACTION_REDIS_DB=0 to keep the
-			// live keyspace.
-			DB: getEnvInt("INTERACTION_REDIS_DB", 1),
+			DB:               getEnvInt("REDIS_DB", 1),
 			// INTERACTION_REDIS_KEY_PREFIX keeps the interaction domain's
 			// cache namespace distinct inside the merged binary. It
 			// intentionally does NOT fall back to the shared REDIS_KEY_PREFIX

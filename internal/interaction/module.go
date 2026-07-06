@@ -45,17 +45,14 @@ type Module struct {
 	redisClient      *redis.Client
 	natsPublisher    *natspkg.Publisher
 	outboxDispatcher *service.InteractionOutboxDispatcher
-	outboxStarted    bool
 	deletionWorker   *accountdeletion.Worker
 	deletionOK       bool
 }
 
 // Setup loads the interaction domain configuration, opens its own database
-// pool, connects Redis/NATS, and mounts the interaction connect handlers
-// (with the interaction auth interceptor) on mux. The outbox dispatcher and
-// the account-deletion consumer are only CONSTRUCTED here; they start in
-// StartConsumers, once the merged binary's HTTP listener is accepting
-// connections.
+// pool, connects Redis/NATS, starts the outbox dispatcher and the
+// account-deletion consumer, and mounts the interaction connect handlers
+// (with the interaction auth interceptor) on mux.
 func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -161,13 +158,21 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 
 	// Outbox dispatcher keeps the exact polling loop of the standalone
 	// service (interaction_outbox_events -> engagement events subject).
-	// Constructed here, started in StartConsumers (post-listen).
-	m.outboxDispatcher = service.NewInteractionOutboxDispatcher(outboxRepo, natsPublisher)
+	outboxDispatcher := service.NewInteractionOutboxDispatcher(outboxRepo, natsPublisher)
+	outboxDispatcher.Start()
+	m.outboxDispatcher = outboxDispatcher
 
 	// Account deletion consumer keeps its exact durable name
 	// (vihi-interaction-service-account-deletion) and saga service_name
-	// ("interaction"). Constructed here, started in StartConsumers.
-	m.deletionWorker = accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.UserEventSubject)
+	// ("interaction").
+	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.UserEventSubject)
+	if err := deletionWorker.Start(appCtx); err != nil {
+		slog.Warn("interaction domain: account deletion worker disabled", "error", err)
+	} else {
+		m.deletionWorker = deletionWorker
+		m.deletionOK = true
+		slog.Info("interaction domain: account deletion worker started")
+	}
 
 	// User client for resolving likers and comment authors (GetContentLikes,
 	// Comment.User).
@@ -201,38 +206,6 @@ func Setup(appCtx context.Context, mux *http.ServeMux) (*Module, error) {
 	return m, nil
 }
 
-// StartConsumers starts the interaction domain's background workers (outbox
-// dispatcher + account-deletion consumer). It must only be called once the
-// merged binary's HTTP listener is accepting connections (uniform post-listen
-// consumer start across all absorbed domains).
-func (m *Module) StartConsumers(ctx context.Context) {
-	if m.outboxDispatcher != nil {
-		m.outboxDispatcher.Start()
-		m.outboxStarted = true
-	}
-	if m.deletionWorker != nil {
-		if err := m.deletionWorker.Start(ctx); err != nil {
-			slog.Warn("interaction domain: account deletion worker disabled", "error", err)
-		} else {
-			m.deletionOK = true
-			slog.Info("interaction domain: account deletion worker started")
-		}
-	}
-}
-
-// StopConsumers stops the interaction domain's background workers. Idempotent;
-// called BEFORE the HTTP server drains on shutdown.
-func (m *Module) StopConsumers() {
-	if m.outboxDispatcher != nil && m.outboxStarted {
-		m.outboxDispatcher.Stop()
-		m.outboxStarted = false
-	}
-	if m.deletionWorker != nil && m.deletionOK {
-		m.deletionWorker.Stop()
-		m.deletionOK = false
-	}
-}
-
 // ReadyChecks returns readiness probes for the interaction domain's
 // dependencies. The database is a HARD check (shared fate inside the one
 // binary); Redis is a SOFT check: the domain degrades to uncached
@@ -254,10 +227,14 @@ func (m *Module) ReadyChecks(ctx context.Context) []readiness.Check {
 	return append(checks, redisCheck)
 }
 
-// Close tears down the interaction domain's resources (consumers first, then
-// connections/pools).
+// Close tears down the interaction domain's resources.
 func (m *Module) Close() {
-	m.StopConsumers()
+	if m.outboxDispatcher != nil {
+		m.outboxDispatcher.Stop()
+	}
+	if m.deletionWorker != nil && m.deletionOK {
+		m.deletionWorker.Stop()
+	}
 	if m.natsPublisher != nil {
 		m.natsPublisher.Close()
 	}

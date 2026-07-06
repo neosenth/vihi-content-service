@@ -55,7 +55,6 @@ COPY --from=builder /build/migrations ./migrations
 COPY --from=builder /build/migrations-video ./migrations-video
 COPY --from=builder /build/migrations-interaction ./migrations-interaction
 COPY --from=builder /build/migrations-link ./migrations-link
-COPY --from=builder /build/migrations-feed ./migrations-feed
 
 # Copy migrate binary
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate

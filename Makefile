@@ -13,9 +13,6 @@ INTERACTION_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_interactio
 # Absorbed link domain keeps its OWN database + migration set
 LINK_MIGRATIONS_PATH=migrations-link
 LINK_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_share_link_db?sslmode=disable
-# Absorbed feed domain keeps its OWN database + migration set
-FEED_MIGRATIONS_PATH=migrations-feed
-FEED_DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_feed_db?sslmode=disable
 DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-content-service
 
 .PHONY: all build run update-sdk tidy clean help test test-cover \
@@ -24,7 +21,6 @@ DOCKER_IMAGE=cr.xsenth.com/neosenth/vihi-content-service
         migrate-video-up migrate-video-down migrate-video-status \
         migrate-interaction-up migrate-interaction-down migrate-interaction-status \
         migrate-link-up migrate-link-down migrate-link-status \
-        migrate-feed-up migrate-feed-down migrate-feed-status \
         dev deps fmt lint docker-build tag tag-patch tag-minor tag-major
 
 # Default target: show help
@@ -198,20 +194,6 @@ migrate-link-down: ## Rollback the last LINK-domain migration
 migrate-link-status: ## Show current LINK-domain migration version
 	@echo "Current link migration version:"
 	@migrate -path $(LINK_MIGRATIONS_PATH) -database "$(LINK_DATABASE_URL)" version 2>&1 || true
-
-migrate-feed-up: ## Apply all pending FEED-domain migrations (own DB)
-	@echo "Applying feed migrations..."
-	migrate -path $(FEED_MIGRATIONS_PATH) -database "$(FEED_DATABASE_URL)" up
-	@echo "Feed migrations applied successfully."
-
-migrate-feed-down: ## Rollback the last FEED-domain migration
-	@echo "Rolling back last feed migration..."
-	migrate -path $(FEED_MIGRATIONS_PATH) -database "$(FEED_DATABASE_URL)" down 1
-	@echo "Feed migration rolled back successfully."
-
-migrate-feed-status: ## Show current FEED-domain migration version
-	@echo "Current feed migration version:"
-	@migrate -path $(FEED_MIGRATIONS_PATH) -database "$(FEED_DATABASE_URL)" version 2>&1 || true
 
 migrate-goto: ## Migrate to a specific version (usage: make migrate-goto VERSION=2)
 	@if [ -z "$(VERSION)" ]; then \

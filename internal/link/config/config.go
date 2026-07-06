@@ -149,14 +149,9 @@ func Load() (*Config, error) {
 			SentinelAddrs:    getEnvSlice("REDIS_SENTINEL_ADDRS", []string{}),
 			Password:         getEnv("REDIS_PASSWORD", ""),
 			SentinelPassword: getEnv("REDIS_SENTINEL_PASSWORD", ""),
-			// LINK_REDIS_DB selects the link domain's logical Redis DB. It
-			// intentionally does NOT fall back to the shared REDIS_DB (the
-			// domains had divergent standalone defaults, so a shared value
-			// would silently move keyspaces); the default matches the
-			// standalone link-service default (0).
-			DB:           getEnvInt("LINK_REDIS_DB", 0),
-			PoolSize:     getEnvInt("REDIS_POOL_SIZE", 10),
-			MinIdleConns: getEnvInt("REDIS_MIN_IDLE_CONNS", 2),
+			DB:               getEnvInt("REDIS_DB", 0),
+			PoolSize:         getEnvInt("REDIS_POOL_SIZE", 10),
+			MinIdleConns:     getEnvInt("REDIS_MIN_IDLE_CONNS", 2),
 			// LINK_REDIS_KEY_PREFIX keeps the link domain's cache namespace
 			// distinct from the other domains sharing this process; the
 			// default matches the standalone deployment's configured prefix.
@@ -180,11 +175,7 @@ func Load() (*Config, error) {
 			SubjectUserEvents:    getEnv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 		},
 		Dependencies: DependenciesConfig{
-			// The feed domain now lives in the same process; when
-			// FEED_SERVICE_URL is not set explicitly, default to self (this
-			// binary's own listen port). The env override remains for split
-			// deployments.
-			FeedServiceURL:              getEnv("FEED_SERVICE_URL", selfFeedServiceURL()),
+			FeedServiceURL:              getEnv("FEED_SERVICE_URL", "http://localhost:8007"),
 			FeedServiceTimeout:          getEnvDuration("FEED_SERVICE_TIMEOUT", 12*time.Second),
 			FeedCircuitFailureThreshold: getEnvInt("FEED_SERVICE_CB_FAILURE_THRESHOLD", 5),
 			FeedCircuitCooldown:         getEnvDuration("FEED_SERVICE_CB_COOLDOWN", 20*time.Second),
@@ -255,14 +246,8 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
-	// FEED_SERVICE_URL: when unset it defaults to this process itself
-	// (loopback), which is always valid; only validate explicit overrides.
-	if explicit, set := os.LookupEnv("FEED_SERVICE_URL"); set && strings.TrimSpace(explicit) != "" {
-		if err := validateUpstreamServiceURL("FEED_SERVICE_URL", c.Dependencies.FeedServiceURL); err != nil {
-			return err
-		}
-	} else if strings.TrimSpace(c.Dependencies.FeedServiceURL) == "" {
-		return fmt.Errorf("FEED_SERVICE_URL is required")
+	if err := validateUpstreamServiceURL("FEED_SERVICE_URL", c.Dependencies.FeedServiceURL); err != nil {
+		return err
 	}
 	if c.Dependencies.ShareCreateAuthEnabled {
 		if err := validateUpstreamServiceURL("USER_SERVICE_URL", c.Dependencies.UserServiceURL); err != nil {
@@ -304,12 +289,6 @@ func (c *Config) validate() error {
 
 func loadEnv() error {
 	return godotenv.Load()
-}
-
-// selfFeedServiceURL points the link domain's share-preview feed client at
-// the feed handlers served by this same process (same pod).
-func selfFeedServiceURL() string {
-	return fmt.Sprintf("http://127.0.0.1:%s", getEnv("SERVICE_PORT", "8016"))
 }
 
 func getEnv(key, defaultVal string) string {
