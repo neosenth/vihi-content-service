@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/models"
 )
 
 func TestPublishedContentLifecyclePayloadSelectedLocationWins(t *testing.T) {

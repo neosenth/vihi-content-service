@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/models"
 )
 
 func TestNotificationContentViewsForRequester(t *testing.T) {

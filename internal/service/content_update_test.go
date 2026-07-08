@@ -7,7 +7,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 
-	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
+	contentv1 "github.com/neosenth/vihi-gen-go/content/v1"
 )
 
 func TestUpdateContentOnLivePostEnqueuesUpdatedEventOnly(t *testing.T) {

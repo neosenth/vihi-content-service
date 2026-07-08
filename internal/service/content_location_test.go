@@ -3,8 +3,8 @@ package service
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
-	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
+	"github.com/neosenth/vihi-content-service/internal/models"
+	contentv1 "github.com/neosenth/vihi-gen-go/content/v1"
 )
 
 func TestApplyLocationPreservesZeroCoordinateWhenLocationMetadataExists(t *testing.T) {

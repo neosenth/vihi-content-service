@@ -11,7 +11,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
+	"github.com/neosenth/vihi-content-service/internal/repository"
 )
 
 func TestPublishContentPublishesDraftContent(t *testing.T) {

@@ -8,13 +8,13 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/middleware"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/service"
-	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
+	"github.com/neosenth/vihi-content-service/internal/client"
+	"github.com/neosenth/vihi-content-service/internal/middleware"
+	"github.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/service"
+	commonv1 "github.com/neosenth/vihi-gen-go/common/v1"
+	contentv1 "github.com/neosenth/vihi-gen-go/content/v1"
+	"github.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
 )
 
 const (

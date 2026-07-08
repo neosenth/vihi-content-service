@@ -8,8 +8,8 @@ import (
 	"math/rand"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/events"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/repository"
+	"github.com/neosenth/vihi-content-service/internal/events"
+	"github.com/neosenth/vihi-content-service/internal/repository"
 )
 
 type ContentOutboxDispatcher struct {

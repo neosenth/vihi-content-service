@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	localizationv1 "git.xsenth.com/neosenth/vihi-gen-go/localization/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/localization/v1/localizationv1connect"
+	commonv1 "github.com/neosenth/vihi-gen-go/common/v1"
+	localizationv1 "github.com/neosenth/vihi-gen-go/localization/v1"
+	"github.com/neosenth/vihi-gen-go/localization/v1/localizationv1connect"
 )
 
 type LocalizationResourceKey struct {

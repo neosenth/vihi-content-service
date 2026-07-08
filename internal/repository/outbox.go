@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )

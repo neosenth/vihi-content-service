@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/config"
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/config"
+	"github.com/neosenth/vihi-content-service/internal/models"
 )
 
 type contextKey string

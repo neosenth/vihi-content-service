@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"git.xsenth.com/neosenth/vihi-content-service/internal/models"
+	"github.com/neosenth/vihi-content-service/internal/models"
 	"github.com/jmoiron/sqlx"
 )
 
