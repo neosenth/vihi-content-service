@@ -27,10 +27,14 @@ type CloudEventEnvelope struct {
 }
 
 func NewPublisher(servers []string, authToken, lifecycleSubject, localizationSubject string) (*Publisher, error) {
-	if len(servers) == 0 || strings.TrimSpace(authToken) == "" {
+	if len(servers) == 0 {
 		return &Publisher{}, nil
 	}
-	nc, err := nats.Connect(strings.Join(servers, ","), nats.Token(authToken), nats.Name("vihi-content-service-publisher"))
+	natsOpts := []nats.Option{nats.Name("vihi-content-service-publisher")}
+	if token := strings.TrimSpace(authToken); token != "" {
+		natsOpts = append(natsOpts, nats.Token(token))
+	}
+	nc, err := nats.Connect(strings.Join(servers, ","), natsOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect nats: %w", err)
 	}
