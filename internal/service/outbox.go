@@ -12,6 +12,20 @@ import (
 	"github.com/neosenth/vihi-content-service/internal/repository"
 )
 
+// contentOutboxMaxPollInterval caps the dispatcher's adaptive backoff. 250ms is
+// right when events are flowing, and ruinous when they are not: on a
+// scale-to-zero deployment a 4-per-second query keeps the managed Postgres
+// awake permanently, which is billed by compute-time. So back off toward this
+// ceiling while the outbox is empty and snap back to pollInterval the moment
+// there is work.
+//
+// Nothing is lost by sleeping: enqueue happens in the same transaction as the
+// write, so a row that appears mid-sleep is simply dispatched on the next pass.
+// The only thing slowed is recovery of a row whose 30s lease was orphaned by a
+// crash — that now takes up to one backoff window instead of 30s, which is an
+// acceptable trade for a crash-only path.
+const contentOutboxMaxPollInterval = 10 * time.Minute
+
 type ContentOutboxDispatcher struct {
 	repo          *repository.ContentOutboxRepository
 	publisher     *events.Publisher
@@ -53,40 +67,54 @@ func (d *ContentOutboxDispatcher) Stop() {
 }
 
 func (d *ContentOutboxDispatcher) loop() {
+	// A timer, not a fixed sleep: the delay changes between iterations (and a
+	// select on it, unlike time.Sleep, stays responsive to Stop).
+	delay := d.pollInterval
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-d.stopCh:
 			return
-		default:
+		case <-timer.C:
+			dispatched, err := d.dispatchOnce(context.Background())
+			if err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("content outbox dispatch failed", "error", err)
+			}
+			if dispatched > 0 {
+				delay = d.pollInterval
+			} else if delay < contentOutboxMaxPollInterval {
+				delay *= 2
+				if delay > contentOutboxMaxPollInterval {
+					delay = contentOutboxMaxPollInterval
+				}
+			}
+			timer.Reset(delay)
 		}
-		if err := d.dispatchOnce(context.Background()); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Warn("content outbox dispatch failed", "error", err)
-			time.Sleep(d.pollInterval)
-			continue
-		}
-		time.Sleep(d.pollInterval)
 	}
 }
 
-func (d *ContentOutboxDispatcher) dispatchOnce(ctx context.Context) error {
+// dispatchOnce returns how many rows it claimed so the caller can decide whether
+// to keep polling fast or back off.
+func (d *ContentOutboxDispatcher) dispatchOnce(ctx context.Context) (int, error) {
 	rows, err := d.repo.ClaimBatch(ctx, d.leaseOwner, d.batchSize, d.leaseDuration)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, row := range rows {
 		if err := d.publisher.PublishLifecycleEvent(ctx, row.ID.String(), row.EventType, row.Payload); err != nil {
 			attemptCount := row.AttemptCount + 1
 			retryAfter := computeContentOutboxRetry(attemptCount)
 			if markErr := d.repo.MarkFailed(ctx, row.ID, attemptCount, time.Now().Add(retryAfter), err.Error()); markErr != nil {
-				return fmt.Errorf("publish failed: %v; mark failure: %w", err, markErr)
+				return len(rows), fmt.Errorf("publish failed: %v; mark failure: %w", err, markErr)
 			}
 			continue
 		}
 		if err := d.repo.MarkSucceeded(ctx, row.ID); err != nil {
-			return err
+			return len(rows), err
 		}
 	}
-	return nil
+	return len(rows), nil
 }
 
 func computeContentOutboxRetry(attempt int) time.Duration {
