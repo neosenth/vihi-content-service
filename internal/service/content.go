@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 	"github.com/neosenth/vihi-content-service/internal/client"
 	"github.com/neosenth/vihi-content-service/internal/locale"
 	"github.com/neosenth/vihi-content-service/internal/models"
 	"github.com/neosenth/vihi-content-service/internal/repository"
 	contentv1 "github.com/neosenth/vihi-gen-go/content/v1"
-	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 )
 
 const (
@@ -542,6 +542,7 @@ func (s *ContentService) enqueueLifecycleTx(ctx context.Context, tx *sqlx.Tx, ev
 	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, eventType, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content lifecycle event: %w", err)
 	}
+	nudgeOutboxDispatcher()
 	return nil
 }
 
@@ -558,6 +559,7 @@ func (s *ContentService) enqueuePublishedLifecycleOnceTx(
 	if _, _, err := s.outboxRepo.EnqueueContentPublishedOnceTx(ctx, tx, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content.published lifecycle event: %w", err)
 	}
+	nudgeOutboxDispatcher()
 	return nil
 }
 
@@ -660,6 +662,7 @@ func (s *ContentService) enqueueLocalizationUpsertTx(ctx context.Context, tx *sq
 	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, models.ContentEventLocalizationUpsert, item.ContentID, payload); err != nil {
 		return fmt.Errorf("enqueue content localization upsert: %w", err)
 	}
+	nudgeOutboxDispatcher()
 	return nil
 }
 

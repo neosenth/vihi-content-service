@@ -24,7 +24,24 @@ import (
 // The only thing slowed is recovery of a row whose 30s lease was orphaned by a
 // crash — that now takes up to one backoff window instead of 30s, which is an
 // acceptable trade for a crash-only path.
-const contentOutboxMaxPollInterval = 10 * time.Minute
+const contentOutboxMaxPollInterval = 60 * time.Minute
+
+// outboxNudge lets the write path tell the dispatcher that work exists, so the
+// dispatcher can sleep for a long time without costing latency.
+//
+// The signal means "go back to fast polling", NOT "poll right now". Rows are
+// enqueued inside a transaction and this fires before the commit, so an
+// immediate read could miss them. Resetting to the base interval instead means
+// the next poll is ~250ms away, which picks up the committed row regardless of
+// exactly when the commit landed.
+var outboxNudge = make(chan struct{}, 1)
+
+func nudgeOutboxDispatcher() {
+	select {
+	case outboxNudge <- struct{}{}:
+	default:
+	}
+}
 
 type ContentOutboxDispatcher struct {
 	repo          *repository.ContentOutboxRepository
@@ -76,6 +93,17 @@ func (d *ContentOutboxDispatcher) loop() {
 		select {
 		case <-d.stopCh:
 			return
+		case <-outboxNudge:
+			// Something was just written. Drop back to the base interval; the
+			// row will be visible by the time the next poll fires.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			delay = d.pollInterval
+			timer.Reset(delay)
 		case <-timer.C:
 			dispatched, err := d.dispatchOnce(context.Background())
 			if err != nil && !errors.Is(err, context.Canceled) {
