@@ -14,6 +14,8 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
+	"github.com/jmoiron/sqlx"
+	_ "github.com/lib/pq"
 	"github.com/neosenth/vihi-content-service/internal/accountdeletion"
 	"github.com/neosenth/vihi-content-service/internal/client"
 	"github.com/neosenth/vihi-content-service/internal/config"
@@ -22,8 +24,6 @@ import (
 	"github.com/neosenth/vihi-content-service/internal/middleware"
 	"github.com/neosenth/vihi-content-service/internal/repository"
 	"github.com/neosenth/vihi-content-service/internal/service"
-	"github.com/jmoiron/sqlx"
-	_ "github.com/lib/pq"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 )
@@ -33,7 +33,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-	db, err := sqlx.Connect("postgres", cfg.Database.DSN())
+	// Open, not Connect: sqlx.Connect dials immediately, and on scale-to-zero that
+	// means every bot that cold-starts the container wakes Postgres before anyone
+	// has asked for data. database/sql pools lazily, so the first real query
+	// dials. Connectivity is still proven before traffic shifts -- the
+	// vihi-migrate job runs against this same database on every deploy.
+	// See LAZY_DB_PLAN.md.
+	db, err := sqlx.Open("postgres", cfg.Database.DSN())
 	if err != nil {
 		log.Fatalf("connect db: %v", err)
 	}
